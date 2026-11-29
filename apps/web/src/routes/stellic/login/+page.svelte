@@ -106,7 +106,10 @@
             const r = await post("/api/client/stellic/finish", {
                 connectionToken
             });
-            if (r.status === 202 || r.status === 504) continue;
+            if (r.status === 202 || r.status === 504) {
+                await new Promise(res => setTimeout(res, 1000));
+                continue;
+            }
             if (r.ok && r.data.status === "active") {
                 const sep = returnTo.includes("?") ? "&" : "?";
                 window.location.href = `${returnTo}${sep}stellicExport=1`;
