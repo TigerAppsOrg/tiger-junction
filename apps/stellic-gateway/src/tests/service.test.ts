@@ -1,10 +1,13 @@
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, spyOn, afterEach, mock } from "bun:test";
 import { randomBytes } from "node:crypto";
 import type DB from "../db/index.ts";
 import type { Connection } from "../db/schema.ts";
 import { ConnectionService, NotFoundError, backoffMs } from "../service.ts";
 import { HttpError } from "../stellic/http.ts";
+import { StellicLogin } from "../stellic/login.ts";
+import { StellicSession } from "../stellic/session.ts";
 import {
+  LoginCancelledError,
   NeedsReconnectError,
   PushNotApprovedError,
   PushPendingError,
@@ -18,6 +21,10 @@ function fakeDb(rows: Connection[]) {
   const marked: string[] = [];
   const stored: string[] = [];
   const saved: { netid: string; stellicExpiresAt: Date | null }[] = [];
+  // Login stores and disconnects, in the order they landed.
+  const writes: string[] = [];
+  // Holds the next upsertConnection open until released, when set.
+  const gate: { upsert?: Promise<void> } = {};
   const unchanged = (netid: string, fromSession: string) =>
     rows.find(
       (r) =>
@@ -56,7 +63,12 @@ function fakeDb(rows: Connection[]) {
       marked.push(netid);
     },
     async upsertConnection(row: { netid: string }) {
+      if (gate.upsert) await gate.upsert;
       stored.push(row.netid);
+      writes.push(`store ${row.netid}`);
+    },
+    async disconnect(netid: string) {
+      writes.push(`disconnect ${netid}`);
     },
     async saveRefreshedSession(
       netid: string,
@@ -78,7 +90,7 @@ function fakeDb(rows: Connection[]) {
       if (r) Object.assign(r, fields);
     },
   };
-  return { db: db as unknown as DB, marked, stored, saved };
+  return { db: db as unknown as DB, marked, stored, saved, writes, gate };
 }
 
 function row(netid: string, overrides: Partial<Connection> = {}): Connection {
@@ -227,6 +239,37 @@ describe("ConnectionService", () => {
     await service.refreshDue();
 
     expect(rows[0].refreshFailures).toBe(0);
+  });
+
+  test("a Stellic outage during renewal backs off instead of ending the connection", async () => {
+    const rows = [row("a", { casExpiresAt: inAnHour() })];
+    const { db, marked } = fakeDb(rows);
+    const service = new ConnectionService(db, randomBytes(32), 1000);
+    // The real renewal, over a client that gets Stellic's 503 page.
+    const client = {
+      async clearHostCookies() {},
+      async get(url: string) {
+        return {
+          url,
+          status: 503,
+          text: "<h1>Service Unavailable</h1>",
+          history: [],
+        };
+      },
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const session = new StellicSession(client as any);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (service as any).deserialize = () => session;
+
+    const result = await service.refreshDue();
+
+    expect(result.needReconnect).toBe(0);
+    expect(result.failed).toHaveLength(1);
+    expect(result.failed[0].closed).toBe(false);
+    expect(marked).toEqual([]);
+    expect(rows[0].status).toBe("active");
+    expect(rows[0].refreshFailures).toBe(1);
   });
 
   // A renewal that keeps failing with a transient error.
@@ -378,6 +421,7 @@ describe("ConnectionService", () => {
       netid,
       login,
       expiresAt: Date.now() + 60_000,
+      cancelled: false,
     });
     return {
       calls: () => calls,
@@ -468,5 +512,176 @@ describe("ConnectionService", () => {
       NotFoundError,
     );
     expect(login.calls()).toBe(0);
+  });
+
+  test("approving a push after disconnecting does not connect the student again", async () => {
+    const { db, stored, writes } = fakeDb([]);
+    const service = new ConnectionService(
+      db,
+      randomBytes(32),
+      1000,
+      FINISH_WAIT_MS,
+    );
+    const login = withPendingLogin(service, "a");
+
+    await expect(service.finishConnect("tok", "a")).rejects.toBeInstanceOf(
+      PushPendingError,
+    );
+    await service.disconnect("a");
+    login.approve();
+    await expect(service.finishConnect("tok", "a")).rejects.toBeInstanceOf(
+      LoginCancelledError,
+    );
+
+    expect(stored).toEqual([]);
+    expect(writes).toEqual(["disconnect a"]);
+  });
+
+  test("a disconnect before the first poll cancels the login without waiting on Duo", async () => {
+    const { db, stored } = fakeDb([]);
+    const service = new ConnectionService(db, randomBytes(32), 1000);
+    const login = withPendingLogin(service, "a");
+
+    await service.disconnect("a");
+    await expect(service.finishConnect("tok", "a")).rejects.toBeInstanceOf(
+      LoginCancelledError,
+    );
+    expect(login.calls()).toBe(0);
+    expect(stored).toEqual([]);
+  });
+
+  test("a disconnect waits for a login's session write already under way", async () => {
+    const { db, writes, gate } = fakeDb([]);
+    const service = new ConnectionService(
+      db,
+      randomBytes(32),
+      1000,
+      FINISH_WAIT_MS,
+    );
+    let release!: () => void;
+    gate.upsert = new Promise((r) => (release = r));
+    const login = withPendingLogin(service, "a");
+
+    await expect(service.finishConnect("tok", "a")).rejects.toBeInstanceOf(
+      PushPendingError,
+    );
+    login.approve();
+    await Bun.sleep(0); // the login passes its check and starts its write
+    const disconnected = service.disconnect("a");
+    await Bun.sleep(0);
+    expect(writes).toEqual([]);
+    release();
+    await disconnected;
+
+    expect(writes).toEqual(["store a", "disconnect a"]);
+  });
+
+  test("a login whose token expired while it was finishing stores nothing", async () => {
+    const { db, stored } = fakeDb([]);
+    const service = new ConnectionService(
+      db,
+      randomBytes(32),
+      1000,
+      FINISH_WAIT_MS,
+    );
+    const login = withPendingLogin(service, "a");
+
+    await expect(service.finishConnect("tok", "a")).rejects.toBeInstanceOf(
+      PushPendingError,
+    );
+    // The token runs out mid-login and is swept; a disconnect can no longer
+    // find it, so the sweep itself must cancel it.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (service as any).pending.get("tok").expiresAt = Date.now() - 1;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (service as any).sweepPending();
+    await service.disconnect("a");
+    login.approve();
+    await Bun.sleep(0);
+
+    expect(stored).toEqual([]);
+  });
+
+  describe("logins through startConnect", () => {
+    const challenge = {
+      device: "iOS",
+      verificationCode: null,
+      pushNeeded: true,
+    };
+    afterEach(() => mock.restore());
+
+    test("a newer login replaces an older one still waiting on its push", async () => {
+      const { db, stored } = fakeDb([]);
+      const service = new ConnectionService(
+        db,
+        randomBytes(32),
+        1000,
+        FINISH_WAIT_MS,
+      );
+      spyOn(StellicLogin.prototype, "start").mockResolvedValue(challenge);
+      const approvals: (() => void)[] = [];
+      const session = { serialize: () => ({ jar: {} }) };
+      spyOn(StellicLogin.prototype, "finish").mockImplementation(
+        () =>
+          new Promise((resolve) =>
+            approvals.push(() =>
+              resolve({
+                session: session as never,
+                expiresAt: new Date(Date.now() + 3600_000),
+              }),
+            ),
+          ),
+      );
+
+      const older = await service.startConnect("a", "pw");
+      await expect(
+        service.finishConnect(older.connectionToken, "a"),
+      ).rejects.toBeInstanceOf(PushPendingError);
+      const newer = await service.startConnect("a", "pw");
+      await expect(
+        service.finishConnect(newer.connectionToken, "a"),
+      ).rejects.toBeInstanceOf(PushPendingError);
+
+      // The student approves the newer push, then the stale one.
+      approvals[1]();
+      await expect(
+        service.finishConnect(newer.connectionToken, "a"),
+      ).resolves.toEqual({ netid: "a" });
+      approvals[0]();
+      await expect(
+        service.finishConnect(older.connectionToken, "a"),
+      ).rejects.toBeInstanceOf(LoginCancelledError);
+      expect(stored).toEqual(["a"]);
+    });
+
+    test("a disconnect while the push is being sent cancels that login", async () => {
+      const { db } = fakeDb([]);
+      const service = new ConnectionService(db, randomBytes(32), 1000);
+      let sent!: () => void;
+      spyOn(StellicLogin.prototype, "start").mockImplementation(
+        () => new Promise((resolve) => (sent = () => resolve(challenge))),
+      );
+
+      const starting = service.startConnect("a", "pw");
+      await Bun.sleep(0);
+      await service.disconnect("a");
+      sent();
+      await expect(starting).rejects.toBeInstanceOf(LoginCancelledError);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect((service as any).pending.size).toBe(0);
+    });
+
+    test("a failed start leaves no pending login behind", async () => {
+      const { db } = fakeDb([]);
+      const service = new ConnectionService(db, randomBytes(32), 1000);
+      spyOn(StellicLogin.prototype, "start").mockRejectedValue(
+        new StellicLoginError("CAS login failed: bad password"),
+      );
+      await expect(service.startConnect("a", "pw")).rejects.toThrow(
+        "bad password",
+      );
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect((service as any).pending.size).toBe(0);
+    });
   });
 });

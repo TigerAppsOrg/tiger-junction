@@ -17,6 +17,7 @@ import {
   type SerializedSession,
 } from "./stellic/session.ts";
 import {
+  LoginCancelledError,
   NeedsReconnectError,
   PushNotApprovedError,
   PushPendingError,
@@ -70,6 +71,12 @@ interface PendingLogin {
   login: StellicLogin;
   expiresAt: number;
   /**
+   * Set when the student disconnects or a newer login of theirs sends its
+   * push. A cancelled login stores nothing: its next poll, or its final
+   * write, ends it with LoginCancelledError.
+   */
+  cancelled: boolean;
+  /**
    * The rest of the login (push wait, Duo -> CAS -> Stellic, storing the
    * session), started by the first finishConnect() and shared by later ones.
    */
@@ -100,6 +107,8 @@ export interface RefreshFailure {
 
 export class ConnectionService {
   private pending = new Map<string, PendingLogin>();
+  /** Session writes from finished logins, by netid, that are still running. */
+  private writes = new Map<string, Promise<void>>();
 
   constructor(
     private db: DB,
@@ -115,13 +124,31 @@ export class ConnectionService {
   ): Promise<{ connectionToken: string; challenge: PushChallenge }> {
     this.sweepPending();
     const login = new StellicLogin(netid, { timeoutMs: this.timeoutMs });
-    const challenge = await login.start(password);
-    const connectionToken = randomUUID();
-    this.pending.set(connectionToken, {
+    const entry: PendingLogin = {
       netid,
       login,
       expiresAt: Date.now() + PENDING_TTL_MS,
-    });
+      cancelled: false,
+    };
+    // Listed before the push is sent, so a disconnect meanwhile cancels it.
+    // The token is not handed out until start() succeeds.
+    const connectionToken = randomUUID();
+    this.pending.set(connectionToken, entry);
+    let challenge: PushChallenge;
+    try {
+      challenge = await login.start(password);
+    } catch (err) {
+      this.pending.delete(connectionToken);
+      throw err;
+    }
+    if (entry.cancelled) {
+      this.pending.delete(connectionToken);
+      throw new LoginCancelledError();
+    }
+    // The push sent last is the one the student is answering: any earlier
+    // login of theirs still waiting is replaced by this one.
+    this.cancelLogins(netid, entry);
+    entry.expiresAt = Date.now() + PENDING_TTL_MS;
     return { connectionToken, challenge };
   }
 
@@ -140,6 +167,10 @@ export class ConnectionService {
     // A token only finishes the login it was issued for.
     if (!entry || entry.netid !== netid) {
       throw new NotFoundError("Unknown or expired connection token");
+    }
+    if (entry.cancelled) {
+      this.pending.delete(connectionToken);
+      throw new LoginCancelledError();
     }
     if (!entry.result) {
       entry.result = this.completeLogin(entry);
@@ -170,11 +201,15 @@ export class ConnectionService {
       if (err instanceof PushPendingError) throw new PushNotApprovedError();
       throw err;
     }
+    // A disconnect or a newer login while the push was open wins. No await
+    // between this check and registering the write below, so disconnect()
+    // either cancels this login first or waits for its write to land.
+    if (entry.cancelled) throw new LoginCancelledError();
     // Store the session straight away: any further request to Stellic could
     // fail and lose a login the student has already approved.
     const { session, expiresAt } = finished;
     const now = new Date();
-    await this.db.upsertConnection({
+    const write = this.db.upsertConnection({
       netid: entry.netid,
       status: "active",
       sealedSession: seal(this.sealKey, session.serialize()),
@@ -183,6 +218,14 @@ export class ConnectionService {
       stellicExpiresAt: expiresAt,
       lastRefreshedAt: now,
     });
+    this.writes.set(entry.netid, write);
+    try {
+      await write;
+    } finally {
+      if (this.writes.get(entry.netid) === write) {
+        this.writes.delete(entry.netid);
+      }
+    }
     return { netid: entry.netid };
   }
 
@@ -211,7 +254,15 @@ export class ConnectionService {
     });
   }
 
+  /**
+   * End the connection, and cancel any login of the student's still waiting
+   * on Duo, so approving that push later cannot connect them again.
+   */
   async disconnect(netid: string): Promise<void> {
+    this.cancelLogins(netid);
+    // A login past its cancellation check may be storing its session right
+    // now; let that land first so this disconnect is the last write.
+    await this.writes.get(netid)?.catch(() => {});
     await this.db.disconnect(netid);
   }
 
@@ -365,9 +416,21 @@ export class ConnectionService {
     return StellicSession.fromSerialized(data, this.timeoutMs);
   }
 
+  /** Cancel every pending login of `netid`'s except `keep`. */
+  private cancelLogins(netid: string, keep?: PendingLogin): void {
+    for (const entry of this.pending.values()) {
+      if (entry.netid === netid && entry !== keep) entry.cancelled = true;
+    }
+  }
+
   private sweepPending(now = Date.now()): void {
     for (const [token, entry] of this.pending) {
-      if (entry.expiresAt <= now) this.pending.delete(token);
+      if (entry.expiresAt <= now) {
+        // Its token is dead, and once dropped a disconnect can no longer
+        // reach it, so a login still finishing must not store anything.
+        entry.cancelled = true;
+        this.pending.delete(token);
+      }
     }
   }
 }

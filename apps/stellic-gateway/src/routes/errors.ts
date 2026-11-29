@@ -2,6 +2,7 @@
 
 import type { FastifyReply } from "fastify";
 import {
+  LoginCancelledError,
   NeedsReconnectError,
   PushNotApprovedError,
   PushPendingError,
@@ -21,6 +22,12 @@ export function handleStellicError(err: unknown, reply: FastifyReply) {
     return reply
       .code(410)
       .send({ error: "push_not_approved", detail: err.message });
+  }
+  if (err instanceof LoginCancelledError) {
+    // Also over for good: a disconnect or a newer login replaced it.
+    return reply
+      .code(410)
+      .send({ error: "login_cancelled", detail: err.message });
   }
   if (err instanceof NeedsReconnectError) {
     return reply

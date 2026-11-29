@@ -47,3 +47,17 @@ export class NeedsReconnectError extends StellicLoginError {
     this.name = "NeedsReconnectError";
   }
 }
+
+/**
+ * Raised when a login is still waiting on its Duo push but the student has
+ * since disconnected or started a newer login. Nothing from it is stored; the
+ * student starts again if they still want to connect.
+ */
+export class LoginCancelledError extends StellicLoginError {
+  constructor(
+    message = "This sign-in was cancelled by a disconnect or a newer sign-in.",
+  ) {
+    super(message);
+    this.name = "LoginCancelledError";
+  }
+}

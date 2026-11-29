@@ -1,10 +1,6 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { StellicLogin } from "../stellic/login.ts";
-import {
-  NeedsReconnectError,
-  PushNotApprovedError,
-  PushPendingError,
-} from "../stellic/errors.ts";
+import { PushNotApprovedError, PushPendingError } from "../stellic/errors.ts";
 
 // A local stand-in for Duo's prompt API. Push-status requests answer with the
 // next scripted reply; "hang" holds the request open and never answers. Like
@@ -123,7 +119,7 @@ describe("StellicLogin push wait", () => {
       .finish(5000)
       .catch((e) => e);
     // Duo accepted finalize_auth; the login only stops at the fake exit page.
-    expect(err).toBeInstanceOf(NeedsReconnectError);
+    expect((err as Error).message).toContain("Expected a SAML response");
     expect(calls.map((c) => c.path)).toEqual([
       "/auth/factors/push/status",
       "/auth/browser_trust",

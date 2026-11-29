@@ -1,11 +1,14 @@
 import { describe, test, expect } from "bun:test";
 import { parseForm, parseCasError } from "../stellic/http.ts";
 import {
+  StellicSession,
+  isCasLoginPage,
   parseStellicJson,
   samlSessionDeadline,
   sessionExpiry,
 } from "../stellic/session.ts";
 import type { Response } from "../stellic/http.ts";
+import { NeedsReconnectError, StellicLoginError } from "../stellic/errors.ts";
 
 function res(text: string, extra: Partial<Response> = {}): Response {
   return {
@@ -106,5 +109,46 @@ describe("sessionExpiry", () => {
 
   test("without a SAML deadline the idle timeout is used", () => {
     expect(sessionExpiry(info, null, now)).toEqual(new Date(now + 3600_000));
+  });
+});
+
+describe("telling an ended sign-in from an outage", () => {
+  const casLogin = `<form action="/cas/login?service=x" method="post">
+    <input name="username"/><input type="password" name="password"/>
+    <input type="hidden" name="execution" value="e1s1"/></form>`;
+  const casUrl = "https://fed.princeton.edu/cas/login?service=x";
+
+  test("CAS's password page means the sign-in has ended", () => {
+    expect(isCasLoginPage(res(casLogin, { url: casUrl }))).toBe(true);
+  });
+
+  test("an error page, even on the CAS host, is not an ended sign-in", () => {
+    const outage = res("<h1>Service Unavailable</h1>", { status: 503 });
+    expect(isCasLoginPage(outage)).toBe(false);
+    expect(isCasLoginPage(res(casLogin, { url: casUrl, status: 503 }))).toBe(
+      false,
+    );
+    expect(isCasLoginPage(res("<p>maintenance</p>", { url: casUrl }))).toBe(
+      false,
+    );
+  });
+
+  // postSamlResponse checks the page before any request, so no client is needed.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const session = new StellicSession({} as any);
+
+  test("no SAML form on a 503 is a retryable failure, not needs_reconnect", async () => {
+    const err = await session
+      .postSamlResponse(res("<h1>Service Unavailable</h1>", { status: 503 }))
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(StellicLoginError);
+    expect(err).not.toBeInstanceOf(NeedsReconnectError);
+    expect(err.message).toContain("HTTP 503");
+  });
+
+  test("no SAML form on CAS's password page is needs_reconnect", async () => {
+    await expect(
+      session.postSamlResponse(res(casLogin, { url: casUrl })),
+    ).rejects.toBeInstanceOf(NeedsReconnectError);
   });
 });

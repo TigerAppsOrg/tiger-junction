@@ -10,9 +10,11 @@
 import { CookieJar } from "tough-cookie";
 import { CookieClient, parseForm, type Response } from "./http.ts";
 import {
+  CAS_HOST,
   SEMESTER_SUMMARY_WIDGETS,
   STELLIC_URL,
   USER_AGENT,
+  hostOf,
   stellicUrl,
 } from "./constants.ts";
 import { NeedsReconnectError, StellicLoginError } from "./errors.ts";
@@ -90,7 +92,9 @@ export class StellicSession {
    * Stellic's cookies are dropped first, so Stellic always sends us through
    * CAS for a new SAML response, even while the old session still works. CAS
    * answers with an auto-submit form, no password or Duo, until it stops
-   * renewing; then it wants a real login and this throws NeedsReconnectError.
+   * renewing; then it shows its password page and this throws
+   * NeedsReconnectError. Any other answer (an outage page, an error status)
+   * throws StellicLoginError, which the worker retries with backoff.
    */
   async reauthenticate(): Promise<Date> {
     await this.client.clearHostCookies(STELLIC_URL);
@@ -107,14 +111,38 @@ export class StellicSession {
   async postSamlResponse(res: Response): Promise<Date | null> {
     const { action, inputs: form } = parseForm(res.text);
     if (!action || !("SAMLResponse" in form)) {
-      throw new NeedsReconnectError(
-        `No SAML response from CAS (at ${res.url}); a full login is needed`,
+      // Only CAS asking for the password means the sign-in is over. Anything
+      // else (a 503 page, an unexpected redirect) may be temporary, and
+      // ending the connection for it would make the student sign in again.
+      if (isCasLoginPage(res, form)) {
+        throw new NeedsReconnectError(
+          `CAS asked for a password (at ${res.url}); a full login is needed`,
+        );
+      }
+      throw new StellicLoginError(
+        `Expected a SAML response from CAS, got HTTP ${res.status} at ${res.url.split("?", 1)[0]}`,
       );
     }
     // RelayState can point at any Stellic URL (some POST-only); callers verify.
     await this.client.post(new URL(action, res.url).toString(), { form });
     return samlSessionDeadline(form.SAMLResponse);
   }
+}
+
+/**
+ * True if `res` is CAS's sign-in page: a successful answer from the CAS host
+ * with a password field. CAS shows it once single sign-on has ended.
+ */
+export function isCasLoginPage(
+  res: Response,
+  inputs: Record<string, string> = parseForm(res.text).inputs,
+): boolean {
+  return (
+    hostOf(res.url) === CAS_HOST &&
+    res.status >= 200 &&
+    res.status < 300 &&
+    "password" in inputs
+  );
 }
 
 /**
