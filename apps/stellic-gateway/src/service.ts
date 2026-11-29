@@ -23,6 +23,12 @@ import {
   PushPendingError,
   StellicLoginError,
 } from "./stellic/errors.ts";
+import {
+  exportScheduleToStellic,
+  type ExportOptions,
+  type ExportOutcome,
+  type JunctionCourse,
+} from "./stellic/export.ts";
 
 // The worker replaces a Stellic session with a new one from CAS this long
 // before it ends. Each session ends 1 h after it was issued, so with the 60 s
@@ -61,8 +67,24 @@ const BACKOFF_AFTER_FAILURES = 3;
 // a lapsed session.
 const BACKOFF_SCHEDULE_MS = [5, 10, 20, 30].map((min) => min * 60 * 1000);
 
+// How long a finished export's answer is kept for the caller to collect.
+const EXPORT_TTL_MS = 5 * 60 * 1000;
+
 interface ConnectResult {
   netid: string;
+}
+
+/** What TigerJunction asks the gateway to export. */
+export interface ExportRequest extends ExportOptions {
+  term: number;
+  courses: JunctionCourse[];
+}
+
+/** An export running in the background, collected by polling its id. */
+interface ExportJob {
+  netid: string;
+  result: Promise<ExportOutcome>;
+  expiresAt: number;
 }
 
 /** A login waiting for the student to approve its Duo push. */
@@ -109,6 +131,7 @@ export class ConnectionService {
   private pending = new Map<string, PendingLogin>();
   /** Session writes from finished logins, by netid, that are still running. */
   private writes = new Map<string, Promise<void>>();
+  private exports = new Map<string, ExportJob>();
 
   constructor(
     private db: DB,
@@ -250,6 +273,93 @@ export class ConnectionService {
         if (!(err instanceof StellicLoginError)) throw err;
         await this.renew(row, session);
         return session.currentCourses();
+      }
+    });
+  }
+
+  /**
+   * Start exporting a TigerJunction schedule into the student's Stellic plan.
+   *
+   * An export is a few dozen sequential requests to Stellic, longer than the
+   * web app may wait on one call, so it runs in the background like the Duo
+   * wait in finishConnect(). This waits up to finishWaitMs: the outcome if it
+   * is done by then, otherwise null and the caller polls exportStatus().
+   * Only one export per student runs at a time.
+   */
+  async startExport(
+    netid: string,
+    request: ExportRequest,
+  ): Promise<{ jobId: string; outcome: ExportOutcome | null }> {
+    this.sweepExports();
+    for (const job of this.exports.values()) {
+      if (job.netid === netid && !(await isSettled(job.result))) {
+        throw new ExportBusyError();
+      }
+    }
+    // Fails fast (404/409) when there is nothing to export with.
+    const row = await this.loadActive(netid);
+    const jobId = randomUUID();
+    const result = this.runExport(row, request);
+    result.catch(() => {}); // collected by the next poll
+    this.exports.set(jobId, {
+      netid,
+      result,
+      expiresAt: Date.now() + EXPORT_TTL_MS,
+    });
+    return { jobId, outcome: await this.exportStatus(netid, jobId) };
+  }
+
+  /**
+   * The export's outcome once done, or null while it is still running (after
+   * waiting up to finishWaitMs). A job only answers the student it is for.
+   */
+  async exportStatus(
+    netid: string,
+    jobId: string,
+  ): Promise<ExportOutcome | null> {
+    this.sweepExports();
+    const job = this.exports.get(jobId);
+    if (!job || job.netid !== netid) {
+      throw new NotFoundError("Unknown or expired export");
+    }
+    let outcome: ExportOutcome | typeof STILL_PENDING;
+    try {
+      outcome = await settledWithin(job.result, this.finishWaitMs);
+    } catch (err) {
+      this.exports.delete(jobId);
+      throw err;
+    }
+    if (outcome === STILL_PENDING) return null;
+    this.exports.delete(jobId);
+    return outcome;
+  }
+
+  /**
+   * Run the export on the stored session. If Stellic answers as if the
+   * session lapsed before any write was sent (only the two plan reads ran),
+   * renew it once and run again. Once a write has been sent, the export never
+   * throws a lapse: it returns what it did with sessionExpired set, so no
+   * write is ever resent (see "Writes" in the README).
+   */
+  private async runExport(
+    row: Connection,
+    request: ExportRequest,
+  ): Promise<ExportOutcome> {
+    return this.markIfLapsed(row, async () => {
+      const session = this.deserialize(row);
+      const run = () =>
+        exportScheduleToStellic(
+          session.planner(),
+          request.term,
+          request.courses,
+          request,
+        );
+      try {
+        return await run();
+      } catch (err) {
+        if (!(err instanceof StellicLoginError)) throw err;
+        await this.renew(row, session);
+        return run();
       }
     });
   }
@@ -423,6 +533,12 @@ export class ConnectionService {
     }
   }
 
+  private sweepExports(now = Date.now()): void {
+    for (const [id, job] of this.exports) {
+      if (job.expiresAt <= now) this.exports.delete(id);
+    }
+  }
+
   private sweepPending(now = Date.now()): void {
     for (const [token, entry] of this.pending) {
       if (entry.expiresAt <= now) {
@@ -477,6 +593,27 @@ async function forEachLimit<T>(
     },
   );
   await Promise.all(lanes);
+}
+
+/** True if the promise has already settled (either way). */
+async function isSettled(promise: Promise<unknown>): Promise<boolean> {
+  return (
+    (await settledWithin(
+      promise.then(
+        () => true,
+        () => true,
+      ),
+      0,
+    )) === true
+  );
+}
+
+/** A student asked for a second export while their first is still running. */
+export class ExportBusyError extends Error {
+  constructor(message = "An export to Stellic is already running") {
+    super(message);
+    this.name = "ExportBusyError";
+  }
 }
 
 export class NotFoundError extends Error {

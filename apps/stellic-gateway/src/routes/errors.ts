@@ -9,7 +9,8 @@ import {
   StellicLoginError,
 } from "../stellic/errors.ts";
 import { HttpError } from "../stellic/http.ts";
-import { NotFoundError } from "../service.ts";
+import { ExportBusyError, NotFoundError } from "../service.ts";
+import { StellicRequestError } from "../stellic/planner.ts";
 
 export function handleStellicError(err: unknown, reply: FastifyReply) {
   if (err instanceof PushPendingError) {
@@ -33,6 +34,16 @@ export function handleStellicError(err: unknown, reply: FastifyReply) {
     return reply
       .code(409)
       .send({ error: "needs_reconnect", detail: err.message });
+  }
+  if (err instanceof ExportBusyError) {
+    return reply.code(409).send({ error: "export_in_progress" });
+  }
+  if (err instanceof StellicRequestError) {
+    // Stellic answered but refused or failed; the session itself is fine.
+    reply.log.warn({ err }, "Stellic request failed");
+    return reply
+      .code(502)
+      .send({ error: "stellic_request_failed", detail: err.message });
   }
   if (err instanceof NotFoundError) {
     return reply.code(404).send({ error: err.message });

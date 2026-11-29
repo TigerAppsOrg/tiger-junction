@@ -72,28 +72,32 @@ A `connectionToken` is only valid for the netid it was issued to, and only for 5
 
 Every route except `/health` and `/docs` needs `Authorization: Bearer <SERVICE_API_KEY>`. While the server is running, http://localhost:3100/docs lists the endpoints.
 
-| Method and path               | Body                         | Success                                                                                            |
-| ----------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------- |
-| `GET /health`                 |                              | `200 { status: "ok", timestamp }`                                                                  |
-| `POST /connect/start`         | `{ netid, password }`        | `200 { connectionToken, device, verificationCode, pushNeeded }`                                    |
-| `POST /connect/finish`        | `{ connectionToken, netid }` | `200 { netid, status: "active" }`, or `202` while pending                                          |
-| `GET /connect/:netid/status`  |                              | `200 { netid, status, casExpiresAt, stellicExpiresAt, lastRefreshedAt }`, or `404` if never linked |
-| `DELETE /connect/:netid`      |                              | `200 { netid, status: "disconnected" }`. Deletes the stored session.                               |
-| `GET /actions/:netid/courses` |                              | `200 { netid, courses: [{ code, title, units }] }`, the current semester                           |
+| Method and path                     | Body                                              | Success                                                                                            |
+| ----------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `GET /health`                       |                                                   | `200 { status: "ok", timestamp }`                                                                  |
+| `POST /connect/start`               | `{ netid, password }`                             | `200 { connectionToken, device, verificationCode, pushNeeded }`                                    |
+| `POST /connect/finish`              | `{ connectionToken, netid }`                      | `200 { netid, status: "active" }`, or `202` while pending                                          |
+| `GET /connect/:netid/status`        |                                                   | `200 { netid, status, casExpiresAt, stellicExpiresAt, lastRefreshedAt }`, or `404` if never linked |
+| `DELETE /connect/:netid`            |                                                   | `200 { netid, status: "disconnected" }`. Deletes the stored session.                               |
+| `GET /actions/:netid/courses`       |                                                   | `200 { netid, courses: [{ code, title, units }] }`, the current semester                           |
+| `POST /actions/:netid/export`       | see [Exporting a schedule](#exporting-a-schedule) | `200` outcome, or `202 { status: "pending", jobId }` while it runs                                 |
+| `GET /actions/:netid/export/:jobId` |                                                   | `200` outcome, or `202` while it runs. Each job answers once, then is gone.                        |
 
 In the status response, `status` is `active`, `needs_reconnect` or `disconnected`. `casExpiresAt` is when the link ends (11 h after sign-in), and `stellicExpiresAt` is when the gateway next renews the session.
 
 ### Errors
 
-| Status | Body `error`           | Meaning                                                    | What the caller should do                         |
-| ------ | ---------------------- | ---------------------------------------------------------- | ------------------------------------------------- |
-| 400    |                        | Missing fields                                             | Fix the request                                   |
-| 401    | `unauthorized`         | Wrong or missing service key                               | Check `STELLIC_GATEWAY_TOKEN`                     |
-| 404    |                        | Unknown netid, or unknown/expired `connectionToken`        | Link the student first, or start over             |
-| 409    | `needs_reconnect`      | The link has ended: past 11 h, or CAS refused to renew it  | Ask the student to sign in again                  |
-| 410    | `push_not_approved`    | The Duo push expired or was declined                       | Start over; `detail` is a message for the student |
-| 502    | `stellic_login_failed` | CAS, Duo or Stellic rejected a step, e.g. a wrong password | Show `detail`; it says what failed                |
-| 502    | `stellic_unreachable`  | Network error or timeout talking to Stellic, CAS or Duo    | Try again later                                   |
+| Status | Body `error`             | Meaning                                                    | What the caller should do                         |
+| ------ | ------------------------ | ---------------------------------------------------------- | ------------------------------------------------- |
+| 400    |                          | Missing fields                                             | Fix the request                                   |
+| 401    | `unauthorized`           | Wrong or missing service key                               | Check `STELLIC_GATEWAY_TOKEN`                     |
+| 404    |                          | Unknown netid, or unknown/expired `connectionToken`        | Link the student first, or start over             |
+| 409    | `needs_reconnect`        | The link has ended: past 11 h, or CAS refused to renew it  | Ask the student to sign in again                  |
+| 409    | `export_in_progress`     | This student already has an export running                 | Wait for it, then export again                    |
+| 410    | `push_not_approved`      | The Duo push expired or was declined                       | Start over; `detail` is a message for the student |
+| 502    | `stellic_login_failed`   | CAS, Duo or Stellic rejected a step, e.g. a wrong password | Show `detail`; it says what failed                |
+| 502    | `stellic_unreachable`    | Network error or timeout talking to Stellic, CAS or Duo    | Try again later                                   |
+| 502    | `stellic_request_failed` | Stellic answered but did not do what was asked             | Show `detail`                                     |
 
 ### Web app routes
 
@@ -105,8 +109,56 @@ The web app wraps the gateway for the browser, with the netid taken from the sig
 | `DELETE /api/client/stellic`                                 | `DELETE /connect/:netid`                                                                               |
 | `POST /api/client/stellic/start` with `{ password }`         | `POST /connect/start`                                                                                  |
 | `POST /api/client/stellic/finish` with `{ connectionToken }` | `POST /connect/finish`                                                                                 |
+| `POST /api/client/stellic/export`                            | `POST /actions/:netid/export`. A never-linked or lapsed link becomes `401 { needsLogin: true }`.       |
+| `GET /api/client/stellic/export/:jobId`                      | `GET /actions/:netid/export/:jobId`                                                                    |
 
 Statuses and bodies pass through unchanged. The web routes add three of their own: `401` when nobody is signed in, `403` when the signed-in email isn't `netid@princeton.edu`, and `504` when the gateway takes longer than 8 s.
+
+## Exporting a schedule
+
+`POST /actions/:netid/export` adds a TigerJunction schedule, with each course's chosen sections, to the student's Stellic plan for one term.
+
+```jsonc
+{
+  "term": 1274, // Princeton term code: 1274 = Spring 2027
+  "courses": [
+    {
+      "code": "COS435/ECE433", // cross-listings are tried in order
+      "sections": [
+        {
+          "name": "L01",
+          "meetings": [
+            { "days": ["monday", "wednesday"], "start": 895, "end": 975 },
+          ],
+        },
+        {
+          "name": "P03",
+          "meetings": [{ "days": ["friday"], "start": 800, "end": 850 }],
+        },
+      ],
+    },
+  ],
+  "decisions": { "COS 435|ORF 245": "replace" }, // answers to conflicts
+  "prereqDecisions": { "EGR 153": "add" }, // answers to "add anyway?"
+  "only": ["EGR 153"], // write only these (the prerequisite follow-up)
+}
+```
+
+Times are minutes after midnight. An export is a few dozen requests to Stellic, longer than the web app may wait, so it runs in the background like the Duo wait: the call answers within about 5 s with the outcome, or `202 { status: "pending", jobId }` to poll at `GET /actions/:netid/export/:jobId`.
+
+The outcome is one of:
+
+- **`{ needsDecision: true, conflicts }`**: some sections overlap a course already in that Stellic term, e.g. `{ id: "COS 435|ORF 245", junctionCode: "COS 435", existingCode: "ORF 245", when: "Mon/Wed 2:55–4:15 PM" }`. **Nothing has been written.** Ask the student, then resend with `decisions[id]` = `"replace"` (use the TigerJunction schedule) or `"skip"` (keep the Stellic course and leave the TigerJunction one out).
+- **`{ needsDecision: false, added, skipped, failed, replaced, keptExisting, sectionNotes, prereqWarnings, prereqQuestions, prereqDeclined, sessionExpired }`**: done. If `prereqQuestions` is not empty, Stellic refused those courses for unmet prerequisites and nothing was written for them: ask "add anyway?" and resend the same schedule with `prereqDecisions` and `only`.
+
+Rules the export keeps:
+
+- A course that replaces another is **added first**; the other is removed only once Stellic has the new one. Courses the student is registered for are never removed.
+- Unmet prerequisites are only overridden (`force=true`, as Stellic's own "add anyway" does) after the student says so.
+- Sections: Stellic sets the most specific section and fills in its parent, so only precepts/labs are sent when their lecture is implied.
+- **No write is ever resent.** A lapse found while reading the plan renews the session and starts over; once a write has been sent, a lapse returns what was done with `sessionExpired: true` instead.
+
+The Stellic requests behind it (captured on Spring 2027, Nov 2026) are in `src/stellic/planner.ts`; the logic is in `src/stellic/export.ts`.
 
 ## How sessions stay signed in
 
@@ -135,7 +187,7 @@ Read actions follow `currentCourses`:
 2. Add a method to `ConnectionService` (`src/service.ts`) that loads the connection with `loadActive()` and runs the request inside `markIfLapsed()`, so a dead session is marked `needs_reconnect`.
 3. Add a route in `src/routes/actions.ts`, and map errors with `handleStellicError()`.
 
-**Writes:** don't copy `currentCourses`' retry. It renews and resends on any `StellicLoginError`, and an unexpected response to a write that Stellic actually applied raises the same error, so a retry can apply the write twice. Decide per write whether resending is safe.
+**Writes:** don't copy `currentCourses`' retry. It renews and resends on any `StellicLoginError`, and an unexpected response to a write that Stellic actually applied raises the same error, so a retry can apply the write twice. Decide per write whether resending is safe. The export (`startExport`) only retries before its first write is sent, and add Stellic requests to `StellicPlanner` (`src/stellic/planner.ts`).
 
 Never log or return a stored session. Besides Stellic's cookies, it holds the student's CAS sign-in cookie, which works for any Princeton CAS service until CAS's 12 h run out.
 

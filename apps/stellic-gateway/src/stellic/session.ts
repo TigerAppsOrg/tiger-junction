@@ -18,6 +18,7 @@ import {
   stellicUrl,
 } from "./constants.ts";
 import { NeedsReconnectError, StellicLoginError } from "./errors.ts";
+import { StellicPlanner } from "./planner.ts";
 
 export interface Course {
   code: string | null;
@@ -83,6 +84,11 @@ export class StellicSession {
       title: (c.title as string) ?? null,
       units: typeof c.units === "number" ? c.units : null,
     }));
+  }
+
+  /** The planner API (read and change the plan) on this session's cookies. */
+  planner(): StellicPlanner {
+    return new StellicPlanner(this.client);
   }
 
   /**
