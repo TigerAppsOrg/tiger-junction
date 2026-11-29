@@ -3,9 +3,20 @@
     import { onDestroy } from "svelte";
 
     // Only send people back to pages on this site.
+    // Parse it the way the browser will, and keep it only if it stays on this
+    // origin: "/\\evil.org" passes a startsWith("/") check but the URL parser
+    // turns it into https://evil.org/.
     const returnTo = $derived.by(() => {
-        const r = $page.url.searchParams.get("returnTo") ?? "/recalplus";
-        return r.startsWith("/") && !r.startsWith("//") ? r : "/recalplus";
+        const raw = $page.url.searchParams.get("returnTo") ?? "/recalplus";
+        try {
+            const url = new URL(raw, $page.url.origin);
+            if (url.origin === $page.url.origin) {
+                return url.pathname + url.search;
+            }
+        } catch {
+            // fall through
+        }
+        return "/recalplus";
     });
 
     let step = $state<"credentials" | "duo">("credentials");

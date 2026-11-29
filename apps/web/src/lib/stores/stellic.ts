@@ -9,6 +9,9 @@ export type StellicExportResult = {
     replaced: { code: string; by: string }[];
     keptExisting: { code: string; conflictsWith: string }[];
     sectionNotes: { code: string; message: string }[];
+    prereqQuestions: { code: string; missing: string; message: string }[];
+    prereqDeclined: string[];
+    sessionExpired: boolean;
 };
 
 export const stellicExportResult = writable<StellicExportResult | null>(null);
@@ -21,14 +24,27 @@ export type StellicConflict = {
     when: string;
 };
 
+/** A course Stellic refused because its prerequisites are not met. */
+export type StellicPrereqQuestion = {
+    code: string;
+    missing: string;
+    message: string;
+};
+
 /**
- * The conflict the StellicConflict modal is asking about. `answer` is called
- * once: true = use the Junction schedule, false = keep Stellic's course,
- * null = the student closed the popup (cancel the export).
+ * The question the StellicConflict modal is asking: a schedule conflict
+ * ("use the Junction schedule?") or unmet prerequisites ("add anyway?").
+ * `answer` is called once: true = yes, false = no, null = the student
+ * closed the popup.
  */
-export const stellicConflictPrompt = writable<{
-    conflict: StellicConflict;
-    index: number;
-    total: number;
-    answer: (useJunction: boolean | null) => void;
-} | null>(null);
+export const stellicConflictPrompt = writable<
+    | ({
+          index: number;
+          total: number;
+          answer: (yes: boolean | null) => void;
+      } & (
+          | { kind: "conflict"; conflict: StellicConflict }
+          | { kind: "prereq"; question: StellicPrereqQuestion }
+      ))
+    | null
+>(null);

@@ -3,6 +3,7 @@ import { StellicError } from "$lib/server/stellic/client";
 import {
     exportScheduleToStellic,
     type ConflictDecision,
+    type PrereqDecision,
     type JunctionCourse,
     type JunctionMeeting,
     type JunctionSection
@@ -17,12 +18,16 @@ import {
  * Body: {
  *   term: number,
  *   courses: { code, sections: { name, meetings: { days, start, end }[] }[] }[],
- *   decisions?: { "<Junction code>|<Stellic code>": "replace" | "skip" }
+ *   decisions?: { "<Junction code>|<Stellic code>": "replace" | "skip" },
+ *   prereqDecisions?: { "<code>": "add" | "skip" },
+ *   only?: string[]   write only these codes (the prerequisite follow-up)
  * }
  * (The older { term, codes: string[] } still works: courses without sections.)
  *
  * 200 { needsDecision: true, conflicts }   nothing written yet: ask the student, resend with decisions
- * 200 { needsDecision: false, added, skipped, failed, prereqWarnings, replaced, keptExisting, sectionNotes }
+ * 200 { needsDecision: false, added, skipped, failed, prereqWarnings, replaced, keptExisting,
+ *       sectionNotes, prereqQuestions, prereqDeclined, sessionExpired }
+ *     prereqQuestions not empty: ask "add anyway?", then resend with prereqDecisions and only
  * 401 { needsLogin: true }   no Stellic session, or it expired: log in, then retry
  */
 export const POST: RequestHandler = async ({ request, cookies, locals }) => {
@@ -35,6 +40,8 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
         codes?: unknown;
         courses?: unknown;
         decisions?: unknown;
+        prereqDecisions?: unknown;
+        only?: unknown;
     };
     try {
         body = await request.json();
@@ -44,6 +51,12 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
     const term = Number(body.term);
     const courses = parseCourses(body).slice(0, 20);
     const decisions = parseDecisions(body.decisions);
+    const prereqDecisions = parsePrereqDecisions(body.prereqDecisions);
+    const only = Array.isArray(body.only)
+        ? body.only
+              .filter((c): c is string => typeof c === "string")
+              .slice(0, 20)
+        : undefined;
     if (!Number.isInteger(term) || courses.length === 0) {
         return json({ error: "Nothing to export" }, { status: 400 });
     }
@@ -53,7 +66,11 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
 
     try {
         return json(
-            await exportScheduleToStellic(session, term, courses, decisions)
+            await exportScheduleToStellic(session, term, courses, {
+                decisions,
+                prereqDecisions,
+                only
+            })
         );
     } catch (e) {
         if (e instanceof StellicError && e.kind === "auth") {
@@ -137,6 +154,18 @@ function parseDecisions(raw: unknown): Record<string, ConflictDecision> {
         100
     )) {
         if (v === "replace" || v === "skip") out[k] = v;
+    }
+    return out;
+}
+
+function parsePrereqDecisions(raw: unknown): Record<string, PrereqDecision> {
+    const out: Record<string, PrereqDecision> = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(
+        0,
+        20
+    )) {
+        if (v === "add" || v === "skip") out[k] = v;
     }
     return out;
 }

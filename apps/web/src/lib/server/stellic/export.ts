@@ -88,6 +88,31 @@ export type ExportResult = {
     keptExisting: { code: string; conflictsWith: string }[];
     /** Section problems worth telling the student about. */
     sectionNotes: { code: string; message: string }[];
+    /**
+     * Stellic refused these for unmet prerequisites and nothing was written
+     * for them: ask "add anyway?" and resend with prereqDecisions.
+     */
+    prereqQuestions: { code: string; missing: string; message: string }[];
+    /** Not added because the student chose not to override prerequisites. */
+    prereqDeclined: string[];
+    /** Stellic signed the student out partway; the lists above are what was done. */
+    sessionExpired: boolean;
+};
+
+/** Answer to "this course's prerequisites are not met; add it anyway?" */
+export type PrereqDecision = "add" | "skip";
+
+export type ExportOptions = {
+    /** Answers to schedule conflicts, keyed by StellicConflict.id. */
+    decisions?: Record<string, ConflictDecision>;
+    /** Answers to prerequisite questions, keyed by course code. */
+    prereqDecisions?: Record<string, PrereqDecision>;
+    /**
+     * Only write these courses (codes as returned in prereqQuestions). The
+     * whole schedule is still sent so its other courses are not mistaken
+     * for conflicts.
+     */
+    only?: string[];
 };
 
 export type ExportOutcome =
@@ -200,10 +225,12 @@ export function firstOverlap(
  * Add a Junction schedule (courses and their chosen sections) to the
  * student's Stellic plan for one term.
  *
- * Two passes. Without `decisions` for every conflict, nothing is written:
- * the conflicts are returned for the student to answer. With answers, each
- * "replace" removes the existing Stellic course, each "skip" leaves that
- * Junction course (and all its sections) out, and everything else is added.
+ * Without `decisions` for every conflict, nothing is written: the conflicts
+ * are returned for the student to answer. With answers, each "replace"
+ * removes the existing Stellic course once the Junction course is added,
+ * each "skip" leaves that Junction course (and all its sections) out, and
+ * everything else is added. Courses refused for unmet prerequisites are
+ * returned as prereqQuestions; resend with prereqDecisions and `only`.
  *
  * Courses already in another term of the plan are skipped. A course already
  * in this term keeps its plan entry and gets the Junction sections.
@@ -212,8 +239,13 @@ export async function exportScheduleToStellic(
     session: StellicSession,
     termCode: number,
     courses: JunctionCourse[],
-    decisions: Record<string, ConflictDecision> = {}
+    options: ExportOptions = {}
 ): Promise<ExportOutcome> {
+    const decisions = options.decisions ?? {};
+    const prereqDecisions = options.prereqDecisions ?? {};
+    const only = options.only
+        ? new Set(options.only.map(c => c.toUpperCase()))
+        : null;
     const result: ExportResult = {
         added: [],
         skipped: [],
@@ -221,7 +253,10 @@ export async function exportScheduleToStellic(
         prereqWarnings: [],
         replaced: [],
         keptExisting: [],
-        sectionNotes: []
+        sectionNotes: [],
+        prereqQuestions: [],
+        prereqDeclined: [],
+        sessionExpired: false
     };
 
     const plan = await getStudentPlan(session);
@@ -296,7 +331,10 @@ export async function exportScheduleToStellic(
     );
 
     const conflicts: (StellicConflict & { other: StellicTermCourse })[] = [];
-    for (const item of items) {
+    const toWrite = only
+        ? items.filter(i => only.has(i.label.toUpperCase()))
+        : items;
+    for (const item of toWrite) {
         for (const other of others) {
             const when = firstOverlap(item.meetings, stellicMeetings(other));
             if (!when) continue;
@@ -335,77 +373,101 @@ export async function exportScheduleToStellic(
         }
     }
 
-    // Remove the Stellic courses the student chose to replace (once each).
+    // Writes. Each Junction course is added first, and only once Stellic has
+    // it are the courses it replaces removed, so a refused course never costs
+    // the student the course they already had.
     const removed = new Set<number>();
-    for (const c of conflicts) {
-        if (decisions[c.id] !== "replace" || keep.has(c.junctionCode)) continue;
-        const pcId = c.other.course.id;
-        if (removed.has(pcId)) continue;
-        if (c.other.course.is_registered) {
-            result.sectionNotes.push({
-                code: c.existingCode,
-                message:
-                    "You are registered for this course, so it was left in your plan. Change it in TigerHub."
-            });
-            removed.add(pcId);
-            continue;
-        }
-        try {
-            await removeCourse(session, {
-                ...termArgs,
-                courseCode: c.existingCode,
-                planCourseId: pcId
-            });
-            removed.add(pcId);
-            result.replaced.push({ code: c.existingCode, by: c.junctionCode });
-        } catch (e) {
-            if (e instanceof StellicError && e.kind === "auth") throw e;
-            result.sectionNotes.push({
-                code: c.existingCode,
-                message: `Could not be removed, so it is still in your plan alongside ${c.junctionCode}.`
-            });
-        }
-    }
+    let wrote = false;
+    try {
+        for (const item of toWrite) {
+            if (keep.has(item.label)) continue;
 
-    for (const item of items) {
-        if (keep.has(item.label)) continue;
+            let planCourseId: number | null = item.existing?.course.id ?? null;
+            let code = item.label;
 
-        let planCourseId: number | null = item.existing?.course.id ?? null;
-        let code = item.label;
+            if (item.existing) {
+                result.skipped.push({ code, reason: "already in your plan" });
+            } else {
+                const added = await addOneCourse(
+                    session,
+                    termArgs,
+                    item.label,
+                    item.listings,
+                    prereqDecisions[item.label],
+                    result
+                );
+                if (!added) continue; // nothing it would replace is touched
+                wrote = true;
+                ({ code, planCourseId } = added);
+            }
 
-        if (item.existing) {
-            result.skipped.push({ code, reason: "already in your plan" });
-        } else {
-            const added = await addOneCourse(
-                session,
-                termArgs,
-                item.listings,
-                result
-            );
-            if (!added) continue;
-            ({ code, planCourseId } = added);
+            if (item.sections.length && planCourseId !== null) {
+                wrote = true;
+                await setSections(
+                    session,
+                    { ...termArgs, physicalYear },
+                    code,
+                    planCourseId,
+                    item.sections,
+                    result
+                );
+            }
+
+            // The Junction course is in the plan: now drop what it replaces.
+            for (const c of conflicts) {
+                if (c.junctionCode !== item.label) continue;
+                if (decisions[c.id] !== "replace") continue;
+                const pcId = c.other.course.id;
+                if (removed.has(pcId)) continue;
+                removed.add(pcId);
+                if (c.other.course.is_registered) {
+                    result.sectionNotes.push({
+                        code: c.existingCode,
+                        message:
+                            "You are registered for this course, so it was left in your plan. Change it in TigerHub."
+                    });
+                    continue;
+                }
+                try {
+                    await removeCourse(session, {
+                        ...termArgs,
+                        courseCode: c.existingCode,
+                        planCourseId: pcId
+                    });
+                    result.replaced.push({ code: c.existingCode, by: code });
+                } catch (e) {
+                    if (e instanceof StellicError && e.kind === "auth") throw e;
+                    result.sectionNotes.push({
+                        code: c.existingCode,
+                        message: `Could not be removed, so it is still in your plan alongside ${code}.`
+                    });
+                }
+            }
         }
-
-        if (item.sections.length && planCourseId !== null) {
-            await setSections(
-                session,
-                { ...termArgs, physicalYear },
-                code,
-                planCourseId,
-                item.sections,
-                result
-            );
+    } catch (e) {
+        // Signed out partway: report what was already done rather than
+        // throwing it away. Before any write, "log in again" is the answer.
+        if (e instanceof StellicError && e.kind === "auth" && wrote) {
+            result.sessionExpired = true;
+            return { needsDecision: false, ...result };
         }
+        throw e;
     }
 
     return { needsDecision: false, ...result };
 }
 
-/** Add one course, trying each cross-listing; returns the listing Stellic accepted. */
+/**
+ * Add one course, trying each cross-listing; returns the listing Stellic
+ * accepted. Unmet prerequisites are only overridden when the student has
+ * said "add anyway"; otherwise they become a question and nothing is written.
+ */
 async function addOneCourse(
     session: StellicSession,
     termArgs: { planId: string; semId: number; year: string },
+    label: string,
     listings: string[],
+    prereqDecision: PrereqDecision | undefined,
     result: ExportResult
 ): Promise<{ code: string; planCourseId: number | null } | null> {
     let lastError = "";
@@ -419,10 +481,22 @@ async function addOneCourse(
             if (e instanceof StellicError && e.kind === "auth") throw e;
             lastError = e instanceof Error ? e.message : "unknown error";
 
-            // Unmet prerequisites (code 494) are only a warning in Stellic:
-            // its own UI asks "add anyway?" and resends with force=true.
-            // A plan is not an enrollment, so do the same and tell the student.
+            // Unmet prerequisites (code 494). Stellic's own UI asks "add
+            // anyway?" and resends with force=true; ask the student the same.
             if (e instanceof StellicRefusal && e.code === PREREQ_REFUSAL) {
+                const missing = missingPrereqs(e.message);
+                if (prereqDecision === "skip") {
+                    result.prereqDeclined.push(label);
+                    return null;
+                }
+                if (prereqDecision !== "add") {
+                    result.prereqQuestions.push({
+                        code: label,
+                        missing,
+                        message: e.message
+                    });
+                    return null;
+                }
                 try {
                     const planCourseId = await addCourse(session, {
                         ...args,
@@ -431,7 +505,7 @@ async function addOneCourse(
                     result.added.push(code);
                     result.prereqWarnings.push({
                         code,
-                        missing: missingPrereqs(e.message),
+                        missing,
                         message: e.message
                     });
                     return { code, planCourseId };

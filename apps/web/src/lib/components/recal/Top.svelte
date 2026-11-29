@@ -30,7 +30,8 @@
         stellicConflictPrompt,
         stellicExportResult,
         type StellicConflict,
-        type StellicExportResult
+        type StellicExportResult,
+        type StellicPrereqQuestion
     } from "$lib/stores/stellic";
     import { scheduleCourseMeta } from "$lib/stores/recal";
     import { sectionData, type SectionData } from "$lib/stores/rsections";
@@ -284,16 +285,23 @@
     };
     const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday"];
 
-    /** Ask about each conflict in turn; null if the student closes a popup. */
-    const askConflicts = async (conflicts: StellicConflict[]) => {
-        const decisions: Record<string, "replace" | "skip"> = {};
-        for (let i = 0; i < conflicts.length; i++) {
-            const useJunction = await new Promise<boolean | null>(resolve => {
+    /** Ask a Yes/No popup for each item in turn; null if the student closes one. */
+    async function askEach<T>(
+        items: T[],
+        prompt: (
+            item: T
+        ) =>
+            | { kind: "conflict"; conflict: StellicConflict }
+            | { kind: "prereq"; question: StellicPrereqQuestion }
+    ): Promise<boolean[] | null> {
+        const answers: boolean[] = [];
+        for (let i = 0; i < items.length; i++) {
+            const yes = await new Promise<boolean | null>(resolve => {
                 let done = false;
                 stellicConflictPrompt.set({
-                    conflict: conflicts[i],
+                    ...prompt(items[i]),
                     index: i,
-                    total: conflicts.length,
+                    total: items.length,
                     answer: v => {
                         if (done) return;
                         done = true;
@@ -302,19 +310,50 @@
                 });
                 modalStore.push("stellicConflict");
             });
-            if (useJunction === null) {
+            if (yes === null) {
                 stellicConflictPrompt.set(null);
                 return null;
             }
-            decisions[conflicts[i].id] = useJunction ? "replace" : "skip";
+            answers.push(yes);
         }
         stellicConflictPrompt.set(null);
-        return decisions;
-    };
+        return answers;
+    }
+
+    /** Fold a follow-up export result into the first one. */
+    const mergeResults = (
+        a: StellicExportResult,
+        b: StellicExportResult
+    ): StellicExportResult => ({
+        added: [...a.added, ...b.added],
+        skipped: [...a.skipped, ...b.skipped],
+        failed: [...a.failed, ...b.failed],
+        prereqWarnings: [...a.prereqWarnings, ...b.prereqWarnings],
+        replaced: [...a.replaced, ...b.replaced],
+        keptExisting: [...a.keptExisting, ...b.keptExisting],
+        sectionNotes: [...a.sectionNotes, ...b.sectionNotes],
+        prereqQuestions: b.prereqQuestions,
+        prereqDeclined: [...a.prereqDeclined, ...b.prereqDeclined],
+        sessionExpired: a.sessionExpired || b.sessionExpired
+    });
 
     const handleStellicExport = async () => {
         if (exportingToStellic) return;
-        const scheduleCourses = $savedCourses[$currentSchedule] ?? [];
+
+        // Pin the term and schedule now. While a term is loading, the
+        // schedule still belongs to the previous term; never mix them.
+        const term = $currentTerm;
+        const scheduleId = $currentSchedule;
+        const belongs = ($schedules[term] ?? []).some(s => s.id === scheduleId);
+        if (!$ready || !belongs) {
+            toastStore.add(
+                "info",
+                "This term is still loading. Try again in a moment.",
+                4
+            );
+            return;
+        }
+        const scheduleCourses = $savedCourses[scheduleId] ?? [];
         if (scheduleCourses.length === 0) {
             toastStore.add("warning", "This schedule has no courses to export");
             return;
@@ -327,78 +366,129 @@
                 sections: junctionSections(c.id)
             }));
             let decisions: Record<string, "replace" | "skip"> = {};
-            let data: Record<string, unknown> = {};
-            let res: Response | null = null;
+            let prereqDecisions: Record<string, "add" | "skip"> = {};
+            let only: string[] | undefined;
+            let result: StellicExportResult | null = null;
 
-            // Pass 1 only checks for conflicts. If there are any, ask, then
-            // send the answers; a second round only happens if the plan
-            // changed in between.
-            for (let round = 0; round < 3; round++) {
-                res = await fetch("/api/client/stellic/export", {
+            const send = async () => {
+                const res = await fetch("/api/client/stellic/export", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                        term: $currentTerm,
+                        term,
                         courses,
-                        decisions
+                        decisions,
+                        prereqDecisions,
+                        only
                     })
                 });
-                data = await res.json();
-                if (!(res.ok && data.needsDecision)) break;
+                return { res, data: await res.json() };
+            };
 
-                exportingToStellic = false;
-                const answers = await askConflicts(
-                    data.conflicts as StellicConflict[]
-                );
-                if (!answers) {
+            // Rounds: conflicts are answered before anything is written.
+            // Unmet prerequisites only show up when Stellic refuses a course,
+            // so those are asked afterwards and only those courses resent.
+            for (let round = 0; round < 6; round++) {
+                const { res, data } = await send();
+
+                if (res.status === 401 && data.needsLogin) {
+                    if (result) {
+                        // Signed out between rounds: keep what was done.
+                        result.sessionExpired = true;
+                        break;
+                    }
+                    try {
+                        sessionStorage.setItem(
+                            PENDING_EXPORT_KEY,
+                            JSON.stringify({ term, scheduleId })
+                        );
+                    } catch {
+                        // Without storage the student just clicks Export again.
+                    }
+                    const back =
+                        window.location.pathname + window.location.search;
+                    window.location.href = `${STELLIC_LOGIN_PATH}?returnTo=${encodeURIComponent(back)}`;
+                    return;
+                }
+                if (!res.ok) {
+                    if (result) {
+                        result.failed.push(
+                            ...(only ?? []).map(code => ({
+                                code,
+                                reason: data.error ?? "Export failed"
+                            }))
+                        );
+                        break;
+                    }
                     toastStore.add(
-                        "info",
-                        "Export cancelled. Nothing was changed in Stellic.",
+                        "error",
+                        data.error ?? "Export to Stellic failed",
                         5
                     );
                     return;
                 }
-                exportingToStellic = true;
-                decisions = { ...decisions, ...answers };
-            }
-            if (!res) return;
 
-            if (res.status === 401 && data.needsLogin) {
-                try {
-                    sessionStorage.setItem(
-                        PENDING_EXPORT_KEY,
-                        JSON.stringify({
-                            term: $currentTerm,
-                            scheduleId: $currentSchedule
-                        })
-                    );
-                } catch {
-                    // Without storage the student just clicks Export again.
+                if (data.needsDecision) {
+                    const conflicts = data.conflicts as StellicConflict[];
+                    exportingToStellic = false;
+                    const answers = await askEach(conflicts, conflict => ({
+                        kind: "conflict",
+                        conflict
+                    }));
+                    if (!answers) {
+                        toastStore.add(
+                            "info",
+                            result
+                                ? "Stopped. Courses already added stay in Stellic."
+                                : "Export cancelled. Nothing was changed in Stellic.",
+                            5
+                        );
+                        if (!result) return;
+                        break;
+                    }
+                    exportingToStellic = true;
+                    conflicts.forEach((c, i) => {
+                        decisions[c.id] = answers[i] ? "replace" : "skip";
+                    });
+                    continue;
                 }
-                const back = window.location.pathname + window.location.search;
-                window.location.href = `${STELLIC_LOGIN_PATH}?returnTo=${encodeURIComponent(back)}`;
-                return;
-            }
-            if (!res.ok || data.needsDecision) {
-                toastStore.add(
-                    "error",
-                    (data.error as string) ?? "Export to Stellic failed",
-                    5
-                );
-                return;
-            }
 
-            const result = data as unknown as StellicExportResult;
+                const round_ = data as StellicExportResult;
+                result = result ? mergeResults(result, round_) : round_;
+                if (!round_.prereqQuestions.length || round_.sessionExpired)
+                    break;
 
-            // Anything the student should read (unmet prerequisites, refusals,
-            // replaced courses, section problems) opens a popup; a clean
-            // export is just a toast.
+                // "COS 435 needs EGR 151. Add it anyway?"
+                const questions = round_.prereqQuestions;
+                exportingToStellic = false;
+                const answers = await askEach(questions, question => ({
+                    kind: "prereq",
+                    question
+                }));
+                exportingToStellic = true;
+                if (!answers) {
+                    result.prereqDeclined.push(...questions.map(q => q.code));
+                    break;
+                }
+                prereqDecisions = { ...prereqDecisions };
+                questions.forEach((q, i) => {
+                    prereqDecisions[q.code] = answers[i] ? "add" : "skip";
+                });
+                only = questions.map(q => q.code);
+            }
+            if (!result) return;
+            result.prereqQuestions = [];
+
+            // Anything the student should read opens a popup; a clean export
+            // is just a toast.
             if (
                 result.prereqWarnings.length ||
                 result.failed.length ||
                 result.replaced.length ||
                 result.keptExisting.length ||
-                result.sectionNotes.length
+                result.sectionNotes.length ||
+                result.prereqDeclined.length ||
+                result.sessionExpired
             ) {
                 stellicExportResult.set(result);
                 modalStore.push("stellicExport");

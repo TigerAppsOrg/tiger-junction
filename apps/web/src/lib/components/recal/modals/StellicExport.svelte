@@ -42,6 +42,29 @@
                     </section>
                 {/if}
 
+                {#if result.sessionExpired}
+                    <section
+                        class="rounded-sm border-2 border-amber-400 bg-amber-50 p-3
+                        dark:border-amber-500 dark:bg-amber-950">
+                        <h2 class="font-semibold">
+                            Stellic signed you out partway
+                        </h2>
+                        <p>
+                            The courses below were already changed. Click Export
+                            to Stellic again to finish the rest.
+                        </p>
+                    </section>
+                {/if}
+
+                {#if result.prereqDeclined?.length}
+                    <section>
+                        <h2 class="font-semibold">
+                            Not added (prerequisites not met)
+                        </h2>
+                        <p>{result.prereqDeclined.join(", ")}</p>
+                    </section>
+                {/if}
+
                 {#if result.replaced?.length || result.keptExisting?.length}
                     <section>
                         <h2 class="font-semibold">Schedule conflicts</h2>
