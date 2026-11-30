@@ -1,0 +1,155 @@
+{
+  "cos435Sections": [
+    {
+      "group_name": "Lecture",
+      "group_short_name": "LEC",
+      "sections": [
+        {
+          "id": 122216,
+          "name": "L01",
+          "timings": [
+            {
+              "time": {
+                "start": "02:55PM",
+                "end": "04:15PM"
+              },
+              "days": ["wednesday", "monday"]
+            }
+          ],
+          "parents": []
+        }
+      ]
+    },
+    {
+      "group_name": "Precept",
+      "group_short_name": "PRE",
+      "sections": [
+        {
+          "id": 122706,
+          "name": "P01",
+          "timings": [
+            {
+              "time": {
+                "start": "09:35AM",
+                "end": "10:25AM"
+              },
+              "days": ["thursday"]
+            }
+          ],
+          "parents": [
+            {
+              "id": 122216
+            }
+          ]
+        },
+        {
+          "id": 122707,
+          "name": "P02",
+          "timings": [
+            {
+              "time": {
+                "start": "09:35AM",
+                "end": "10:25AM"
+              },
+              "days": ["thursday"]
+            }
+          ],
+          "parents": [
+            {
+              "id": 122216
+            }
+          ]
+        },
+        {
+          "id": 122708,
+          "name": "P03",
+          "timings": [
+            {
+              "time": {
+                "start": "01:20PM",
+                "end": "02:10PM"
+              },
+              "days": ["friday"]
+            }
+          ],
+          "parents": [
+            {
+              "id": 122216
+            }
+          ]
+        },
+        {
+          "id": 122705,
+          "name": "P04",
+          "timings": [
+            {
+              "time": {
+                "start": "01:20PM",
+                "end": "02:10PM"
+              },
+              "days": ["friday"]
+            }
+          ],
+          "parents": [
+            {
+              "id": 122216
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "orf245InTerm": {
+    "course": {
+      "id": 526866,
+      "code": "ORF 245",
+      "is_registered": false
+    },
+    "section_groups": [
+      {
+        "group_name": "Lecture",
+        "group_short_name": "LEC",
+        "sections": [
+          {
+            "id": 120306,
+            "name": "L01",
+            "timings": [
+              {
+                "time": {
+                  "start": "02:55PM",
+                  "end": "04:15PM"
+                },
+                "days": ["monday", "wednesday"]
+              }
+            ],
+            "parents": []
+          }
+        ]
+      },
+      {
+        "group_name": "Precept",
+        "group_short_name": "PRE",
+        "sections": [
+          {
+            "id": 120307,
+            "name": "P01",
+            "timings": [
+              {
+                "time": {
+                  "start": "07:30PM",
+                  "end": "08:20PM"
+                },
+                "days": ["monday"]
+              }
+            ],
+            "parents": [
+              {
+                "id": 120306
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
