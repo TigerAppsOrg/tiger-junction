@@ -401,9 +401,18 @@ export const searchResults = {
         //--------------------------------------------------------------
 
         query = normalizeText(query);
-        if (query.length < 3 && !settings.filters["Show All"].enabled)
-            searchResults.set([]);
-        else if (query.length === 3 && !settings.filters["Show All"].enabled)
+        // Explicit filters are useful searches even without text. The default
+        // "No Cancelled" filter alone should not populate an untouched search.
+        const canBrowse =
+            settings.filters["Show All"].enabled ||
+            Object.entries(settings.filters).some(
+                ([name, filter]) =>
+                    name !== "Show All" &&
+                    name !== "No Cancelled" &&
+                    filter.enabled
+            );
+        if (query.length < 3 && !canBrowse) searchResults.set([]);
+        else if (query.length === 3 && !canBrowse)
             searchResults.set(
                 data.filter(x => {
                     return normalizeText(x.code).includes(query);
@@ -610,16 +619,16 @@ export const DEFAULT_SETTINGS: SearchSettings = {
         "Dists": {
             enabled: false,
             values: {
-                "CD": true,
-                "EC": true,
-                "EM": true,
-                "HA": true,
-                "LA": true,
-                "QCR": true,
-                "SA": true,
-                "SEL": true,
-                "SEN": true,
-                "No Dist": true
+                "CD": false,
+                "EC": false,
+                "EM": false,
+                "HA": false,
+                "LA": false,
+                "QCR": false,
+                "SA": false,
+                "SEL": false,
+                "SEN": false,
+                "No Dist": false
             }
         },
         "Levels": {

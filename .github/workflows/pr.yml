@@ -47,6 +47,9 @@ jobs:
       - name: Test build
         working-directory: apps/web
         run: npm run build
+      - name: Test course search
+        working-directory: apps/web
+        run: npm test
 
   ImportAndPlannerTests:
     runs-on: ubuntu-latest
