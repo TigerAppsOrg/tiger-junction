@@ -42,7 +42,7 @@
         "Levels": "100-500 level courses",
         "PDFable": "Can be taken PDF",
         "PDF Only": "Must be taken PDF",
-        "Show All": "Show all courses (ignores search)",
+        "Show All": "Browse courses without entering search text",
         "No Cancelled": "Hide cancelled courses"
     };
 
@@ -116,6 +116,13 @@
                     <!-- Inline Expansions: render for any enabled expandable filter in this group -->
                     {#each filters.filter(f => isExpandable(f) && $searchSettings.filters[f].enabled) as filter}
                         <div class="filter-expansion">
+                            {#if filter === "Dists"}
+                                <p class="text-xs text-zinc-500 mb-2">
+                                    Select one or more distributions. Courses
+                                    matching any selection will appear; no
+                                    search text or Show All needed.
+                                </p>
+                            {/if}
                             <div class="flex items-center gap-2 flex-wrap">
                                 <span class="text-xs font-medium text-zinc-500">
                                     {filter === "No Conflicts"
