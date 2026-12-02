@@ -221,9 +221,61 @@ curl -s localhost:3100/connect/finish -H "Authorization: Bearer $KEY" \
 curl -s localhost:3100/actions/$NETID/courses -H "Authorization: Bearer $KEY"
 ```
 
+## Production
+
+The gateway runs on the `junction-engine` EC2 host (`52.45.218.243`), next to the engine and ask-gateway. Merging a change under `apps/stellic-gateway/` to `main` deploys it: `.github/workflows/stellic-gateway-cd.yml` runs the tests, copies the app to `/opt/stellic-gateway/`, runs `bun install` and `bun run db:migrate`, reinstalls the two service units and restarts them. A deploy cancels logins that are waiting on a Duo push.
+
+| Piece       | Where                                                                                                                       |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Server      | `stellic-gateway.service`, listening on `127.0.0.1:3100`                                                                    |
+| Worker      | `stellic-gateway-worker.service`                                                                                            |
+| Config      | `/opt/stellic-gateway/.env` (mode 600; deploys never touch it)                                                              |
+| Database    | The host's Postgres 16: database and role `stellic_gateway`. Other roles cannot connect to it.                              |
+| Bun         | `/opt/stellic-bun/bin/bun`, pinned to 1.4.5. The engine's Bun on this host is older and cannot read this app's `bun.lock`.  |
+| Public URL  | `https://52.45.218.243/stellic/` (nginx, `deploy/nginx-stellic-gateway.conf`). Only `/health`, `/connect/` and `/actions/`. |
+| Certificate | Let's Encrypt, for the IP address. `stellic-gateway-cert.timer` renews it with [lego](https://go-acme.github.io/lego/).     |
+| Logs        | `journalctl -u stellic-gateway -u stellic-gateway-worker`                                                                   |
+| Monitoring  | `.github/workflows/uptime.yml` probes `/stellic/health` and fails if the certificate has under 2 days left.                 |
+
+**HTTPS only.** `/connect/start` carries a student's password, so the gateway is not served on port 80 or through `junction-engine.tigerapps.org`: Cloudflare reaches this host over plain HTTP. Keep it that way.
+
+**The certificate lasts 6 days.** Let's Encrypt only issues IP-address certificates that short. The timer checks every 6 hours and renews with about 3 days left. If the uptime check reports the certificate, run `sudo systemctl start stellic-gateway-cert` on the host and read `journalctl -u stellic-gateway-cert`. A DNS name that points straight at the host (not proxied by Cloudflare) would allow an ordinary 90-day certificate; change `--domains`, `--profile` and the nginx file to switch.
+
+The web app reaches the gateway through `STELLIC_GATEWAY_URL` (`https://52.45.218.243/stellic`) and `STELLIC_GATEWAY_TOKEN` (the `SERVICE_API_KEY` in `.env`). Both are GitHub Actions secrets that `apps/web/sst.config.ts` puts on the site's server function at deploy time. To rotate the key, change it in `.env`, restart `stellic-gateway`, update the `STELLIC_GATEWAY_TOKEN` secret and redeploy the web app.
+
+### Setting up a host from scratch
+
+```sh
+# Bun for the gateway (check the download against SHASUMS256.txt)
+sudo install -D -m 755 bun /opt/stellic-bun/bin/bun
+
+# Database (as the postgres superuser)
+CREATE ROLE stellic_gateway LOGIN PASSWORD '...';
+CREATE DATABASE stellic_gateway OWNER stellic_gateway;
+REVOKE ALL ON DATABASE stellic_gateway FROM PUBLIC;
+
+# /opt/stellic-gateway/.env, mode 600, owned by ec2-user
+POSTGRES_URL=postgres://stellic_gateway:...@127.0.0.1:5432/stellic_gateway
+SERVICE_API_KEY=...        # openssl rand -hex 32
+SESSION_SEAL_KEY=...       # openssl rand -hex 32
+HTTP_TIMEOUT_MS=30000
+PORT=3100
+
+# Services, certificate and nginx, from deploy/
+sudo install -m 644 deploy/*.service deploy/*.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now stellic-gateway stellic-gateway-worker
+sudo systemctl start stellic-gateway-cert        # first certificate
+sudo systemctl enable --now stellic-gateway-cert.timer
+sudo install -m 644 deploy/nginx-stellic-gateway.conf /etc/nginx/conf.d/stellic-gateway.conf
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+The certificate step needs nginx's port-80 server to serve `/.well-known/acme-challenge/` from `/var/www/acme` (it does, in `junction-engine.conf`), and `lego` in `/usr/local/bin`.
+
 ## Limits
 
 - **Run one server instance.** Logins waiting on a Duo push are kept in memory, so `/connect/finish` must reach the same process that handled `/connect/start`. The worker can run separately.
 - **Restarting the server** cancels any logins waiting on a push; the student starts over. Stored sessions are unaffected.
 - **`/connect/start` makes about six requests in a row** to CAS and Duo. If CAS is slow, the web app's 8 s timeout can fire after the push was already sent; the student then has to start over.
-- **`/docs` is public.** It only lists endpoints and can't call them without the key. Turn it off or protect it before deploying.
+- **`/docs` is public on the gateway's own port.** It only lists endpoints and can't call them without the key. In production nginx does not proxy it.

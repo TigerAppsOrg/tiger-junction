@@ -12,6 +12,17 @@ export default {
   stacks(app) {
     app.stack(function Site({ stack }) {
       const site = new SvelteKitSite(stack, "site", {
+        // Runtime env of the site's server function ($env/dynamic/private).
+        // Values come from the deploy job's env in .github/workflows/cd.yml.
+        // The first three were previously set by hand on the function; they
+        // are listed so that deploys keep them.
+        environment: {
+          PUBLIC_SUPABASE_URL: process.env.PUBLIC_SUPABASE_URL ?? "",
+          PUBLIC_SUPABASE_ANON_KEY: process.env.PUBLIC_SUPABASE_ANON_KEY ?? "",
+          REDIS_PASSWORD: process.env.REDIS_PASSWORD ?? "",
+          STELLIC_GATEWAY_URL: process.env.STELLIC_GATEWAY_URL ?? "",
+          STELLIC_GATEWAY_TOKEN: process.env.STELLIC_GATEWAY_TOKEN ?? "",
+        },
         customDomain: {
           isExternalDomain: true,
           domainName: "junction.tigerapps.org",

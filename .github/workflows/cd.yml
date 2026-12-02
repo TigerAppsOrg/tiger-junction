@@ -3,7 +3,7 @@ on:
   push:
     paths:
       - "apps/web/**"
-      - "cd.yml"
+      - ".github/workflows/cd.yml"
     branches:
       - main
 
@@ -48,6 +48,9 @@ jobs:
       REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
       SERVICE_KEY: ${{ secrets.SERVICE_KEY }}
       API_ACCESS_TOKEN: ${{ secrets.API_ACCESS_TOKEN }}
+      # Set on the site's server function by sst.config.ts
+      STELLIC_GATEWAY_URL: ${{ secrets.STELLIC_GATEWAY_URL }}
+      STELLIC_GATEWAY_TOKEN: ${{ secrets.STELLIC_GATEWAY_TOKEN }}
     steps:
       - name: Git clone the repository
         uses: actions/checkout@v3

@@ -1,0 +1,77 @@
+name: Stellic Gateway CD
+
+on:
+  push:
+    paths:
+      - "apps/stellic-gateway/**"
+      - ".github/workflows/stellic-gateway-cd.yml"
+    branches:
+      - main
+
+concurrency:
+  group: stellic-gateway-deploy-${{ github.ref }}
+
+jobs:
+  Test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          # Matches /opt/stellic-bun on the EC2 host. The engine's older Bun
+          # there cannot read this app's bun.lock.
+          bun-version: "1.4.5"
+
+      - name: Install dependencies
+        working-directory: apps/stellic-gateway
+        run: bun install --frozen-lockfile
+
+      - name: Run tests
+        working-directory: apps/stellic-gateway
+        run: bun run test
+
+  Deploy:
+    runs-on: ubuntu-latest
+    needs: Test
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/junction-engine.pem
+          chmod 600 ~/.ssh/junction-engine.pem
+          ssh-keyscan -H 52.45.218.243 >> ~/.ssh/known_hosts
+
+      - name: Deploy to EC2
+        run: |
+          rsync -avz --delete \
+            --exclude='.env' \
+            --exclude='node_modules' \
+            --exclude='.git' \
+            apps/stellic-gateway/ ec2-user@52.45.218.243:/opt/stellic-gateway/ \
+            -e "ssh -i ~/.ssh/junction-engine.pem"
+
+      # Restarting the server cancels logins that are waiting on a Duo push;
+      # those students start over. Stored sessions are unaffected.
+      - name: Install, migrate and restart
+        run: |
+          ssh -i ~/.ssh/junction-engine.pem ec2-user@52.45.218.243 << 'EOF'
+            set -e
+            cd /opt/stellic-gateway
+            export PATH=/opt/stellic-bun/bin:$PATH
+            bun install --frozen-lockfile
+            bun run db:migrate
+            sudo install -o root -g root -m 644 \
+              deploy/stellic-gateway.service deploy/stellic-gateway-worker.service \
+              /etc/systemd/system/
+            sudo systemctl daemon-reload
+            sudo systemctl restart stellic-gateway stellic-gateway-worker
+            sleep 3
+            systemctl is-active stellic-gateway stellic-gateway-worker
+            curl -fsS http://127.0.0.1:3100/health
+          EOF
