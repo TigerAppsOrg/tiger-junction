@@ -7,6 +7,7 @@ on:
       - "apps/database/**"
       - "apps/ask-gateway/**"
       - "apps/engine/**"
+      - "apps/stellic-gateway/**"
       - ".github/workflows/pr.yml"
     branches:
       - main
@@ -25,6 +26,24 @@ jobs:
       - name: Test OIT import response handling
         working-directory: apps/engine
         run: bun test src/tests/oit-import.test.ts
+
+  StellicGatewayTests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # Matches the Bun the gateway runs on in production
+          bun-version: "1.4.5"
+      - name: Install gateway dependencies
+        working-directory: apps/stellic-gateway
+        run: bun install --frozen-lockfile
+      - name: Lint
+        working-directory: apps/stellic-gateway
+        run: bun run lint
+      - name: Test
+        working-directory: apps/stellic-gateway
+        run: bun run test
 
   TestBuild:
     runs-on: ubuntu-latest

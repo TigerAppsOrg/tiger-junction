@@ -1,0 +1,33 @@
+# HTTP server. Install to /etc/systemd/system/ (see README.md, Production).
+#
+# Run exactly one instance: logins waiting on a Duo push live in this
+# process's memory, so /connect/finish must reach the process that handled
+# /connect/start.
+
+[Unit]
+Description=Stellic Gateway (HTTP server)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ec2-user
+WorkingDirectory=/opt/stellic-gateway
+ExecStart=/opt/stellic-bun/bin/bun ./src/main.ts
+Restart=always
+RestartSec=5
+EnvironmentFile=/opt/stellic-gateway/.env
+StandardOutput=journal
+StandardError=journal
+MemoryMax=1G
+
+# This process holds students' live Princeton sign-ins. Keep it away from sudo,
+# the deploy user's SSH keys and the other apps' secrets on this host.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=-/opt/junction-engine -/opt/ask-gateway -/opt/tiger-junction
+
+[Install]
+WantedBy=multi-user.target

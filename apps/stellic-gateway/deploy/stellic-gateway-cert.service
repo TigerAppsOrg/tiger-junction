@@ -1,0 +1,23 @@
+# Gets or renews the TLS certificate nginx serves the gateway with.
+# Install to /etc/systemd/system/ with stellic-gateway-cert.timer.
+#
+# The certificate is for the host's IP address, which Let's Encrypt only issues
+# on its 6-day "shortlived" profile. `lego run` does nothing until about half
+# of that lifetime is left, so running it every few hours is safe.
+
+[Unit]
+Description=Renew the Stellic gateway TLS certificate
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lego run \
+    --accept-tos \
+    --account-id stellic-gateway \
+    --domains 52.45.218.243 \
+    --profile shortlived \
+    --http --http.webroot /var/www/acme \
+    --path /etc/lego \
+    --no-random-sleep \
+    --deploy-hook "/usr/bin/systemctl reload nginx"

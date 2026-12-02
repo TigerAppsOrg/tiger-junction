@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Stellic gateway TLS certificate every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:00:00
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

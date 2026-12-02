@@ -1,0 +1,31 @@
+# Keep-alive worker. Install to /etc/systemd/system/ (see README.md, Production).
+#
+# Renews stored sessions about every 55 minutes. Without it, every link runs
+# out an hour after sign-in.
+
+[Unit]
+Description=Stellic Gateway (session keep-alive worker)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ec2-user
+WorkingDirectory=/opt/stellic-gateway
+ExecStart=/opt/stellic-bun/bin/bun ./src/worker/main.ts
+Restart=always
+RestartSec=5
+EnvironmentFile=/opt/stellic-gateway/.env
+StandardOutput=journal
+StandardError=journal
+MemoryMax=512M
+
+# Same isolation as the server: see stellic-gateway.service.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=-/opt/junction-engine -/opt/ask-gateway -/opt/tiger-junction
+
+[Install]
+WantedBy=multi-user.target
