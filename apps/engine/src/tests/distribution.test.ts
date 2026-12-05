@@ -114,7 +114,10 @@ const FIXTURES: [string, string, string[]][] = [
   ["ZZD008", "PSY 210", ["EC", "HA"]],
   ["ZZD009", "WRI 197", []],
 ];
-const IDS = FIXTURES.map(([id]) => id);
+// A listing whose area changed: EM in an older offering, HA in the newest.
+const CHANGED = "ZZD010";
+const OLD_TERM = 9991;
+const IDS = [...FIXTURES.map(([id]) => id), CHANGED];
 
 beforeAll(async () => {
   if (!db) return;
@@ -128,6 +131,22 @@ beforeAll(async () => {
       title: `${code} fixture`,
       description: "fixture",
       dists,
+      gradingBasis: "FUL",
+      hasFinal: false,
+    }))
+  );
+  await db.insert(schema.courses).values(
+    [
+      [OLD_TERM, ["EM"]],
+      [TERM, ["HA"]],
+    ].map(([term, dists]) => ({
+      id: `${CHANGED}-${term}`,
+      listingId: CHANGED,
+      term: term as number,
+      code: "ZZD 300",
+      title: "ZZD 300 fixture",
+      description: "fixture",
+      dists: dists as string[],
       gradingBasis: "FUL",
       hasFinal: false,
     }))
@@ -194,6 +213,21 @@ dbTest("reports what is left for a realistic course list", async () => {
   expect(area(areas, "SEL_OR_SEN").remainingSel).toBe(1);
   expect(out.complete).toBe(false);
   expect(out.notChecked.length).toBe(2);
+});
+
+dbTest("areas come from the term taken, and a changed course is flagged without one", async () => {
+  const latest = await callTool({ courses: ["ZZD 300"] });
+  expect(latest.ambiguousCourses).toHaveLength(1);
+  expect(latest.ambiguousCourses[0].course).toBe("ZZD 300");
+  expect(area(latest.areas, "HA").remaining).toBe(0);
+
+  const taken = await callTool({ courses: [{ code: "ZZD 300", term: OLD_TERM }] });
+  expect(taken.ambiguousCourses).toEqual([]);
+  expect(area(taken.areas, "EM").remaining).toBe(0);
+  expect(area(taken.areas, "HA").remaining).toBe(1);
+
+  const missing = await callTool({ courses: [{ code: "ZZD 300", term: 9000 }] });
+  expect(missing.unknownCourses).toEqual(["ZZD 300 (9000)"]);
 });
 
 dbTest("other degrees are not supported yet", async () => {

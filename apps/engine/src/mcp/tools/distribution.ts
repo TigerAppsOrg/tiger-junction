@@ -152,9 +152,11 @@ export function registerDistributionTools(server: McpServer, db: NodePgDatabase)
         "Given the courses a student has taken, report which A.B. general education distribution areas (CD, EC, EM, HA, LA, QCR, SA, and 2 Science and Engineering with at least 1 SEL) are done and which remain. A course with two areas counts toward only one of them, except CD, which can overlap with one other area. Cross-listed codes work. The Writing Seminar and language requirement cannot be checked and are listed as not checked. This is not an official degree audit.",
       inputSchema: z.object({
         courses: z
-          .array(z.string())
+          .array(z.union([z.string(), z.object({ code: z.string(), term: z.number() })]))
           .max(100)
-          .describe("Course codes the student has taken (e.g., ['COS 126', 'ECO100'])."),
+          .describe(
+            "Courses the student has taken. A code (e.g., 'COS 126') uses the most recent offering's areas and is flagged in ambiguousCourses if its areas changed between offerings. Areas are not retroactive, so pass { code, term } (e.g., { code: 'PSY 210', term: 1264 }) to use the semester the course was taken."
+          ),
         degree: z.string().optional().describe("Degree type. Only 'AB' is supported (default)."),
       }),
     },
@@ -173,7 +175,11 @@ export function registerDistributionTools(server: McpServer, db: NodePgDatabase)
         };
       }
 
-      const requested = courses.map((raw) => ({ raw, norm: normalizeCode(raw) }));
+      const requested = courses.map((c) =>
+        typeof c === "string"
+          ? { raw: c, norm: normalizeCode(c), term: undefined as number | undefined }
+          : { raw: `${c.code} (${c.term})`, norm: normalizeCode(c.code), term: c.term }
+      );
       const valid = requested.filter((r) => /^[A-Z]{3}\d{3}[A-Z]?$/.test(r.norm));
       const norms = [...new Set(valid.map((r) => r.norm))];
 
@@ -185,6 +191,7 @@ export function registerDistributionTools(server: McpServer, db: NodePgDatabase)
                 listingId: schema.courses.listingId,
                 code: schema.courses.code,
                 dists: schema.courses.dists,
+                term: schema.courses.term,
               })
               .from(schema.courses)
               .where(
@@ -200,20 +207,42 @@ export function registerDistributionTools(server: McpServer, db: NodePgDatabase)
       const found: DistributionCourse[] = [];
       const seenListings = new Set<string>();
       const unknown: string[] = [];
-      for (const { raw, norm } of requested) {
-        // Rows are newest first, so the first match is the most recent term.
-        const row = rows.find((r) =>
+      const ambiguous: { course: string; offerings: { terms: number[]; dists: string[] }[] }[] =
+        [];
+      for (const { raw, norm, term } of requested) {
+        // Rows are newest first, so without a term the first match is the most recent offering.
+        const matches = rows.filter((r) =>
           r.code.split("/").some((part) => normalizeCode(part) === norm)
         );
+        const row = term === undefined ? matches[0] : matches.find((r) => r.term === term);
         if (!row) {
           unknown.push(raw);
-        } else if (!seenListings.has(row.listingId)) {
-          seenListings.add(row.listingId);
-          found.push({ code: raw.trim(), dists: row.dists ?? [] });
+          continue;
+        }
+        if (seenListings.has(row.listingId)) continue;
+        seenListings.add(row.listingId);
+        found.push({ code: raw.trim(), dists: row.dists ?? [] });
+
+        if (term === undefined) {
+          // Areas are not retroactive, so flag a listing whose areas changed between offerings.
+          const byDists = new Map<string, { terms: number[]; dists: string[] }>();
+          for (const r of matches.filter((m) => m.listingId === row.listingId)) {
+            const dists = [...(r.dists ?? [])].sort();
+            const entry = byDists.get(dists.join(",")) ?? { terms: [], dists };
+            entry.terms.push(r.term);
+            byDists.set(dists.join(","), entry);
+          }
+          if (byDists.size > 1) {
+            ambiguous.push({ course: raw.trim(), offerings: [...byDists.values()] });
+          }
         }
       }
 
-      const result = { ...checkAbDistribution(found), unknownCourses: unknown };
+      const result = {
+        ...checkAbDistribution(found),
+        unknownCourses: unknown,
+        ambiguousCourses: ambiguous,
+      };
       return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
     }
   );
