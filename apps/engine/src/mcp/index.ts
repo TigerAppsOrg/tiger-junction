@@ -3,6 +3,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Pool } from "pg";
 import { registerCourseTools } from "./tools/courses.js";
+import { registerDistributionTools } from "./tools/distribution.js";
 import { registerEvaluationTools } from "./tools/evaluations.js";
 import { registerInstructorTools } from "./tools/instructors.js";
 import { registerScheduleTools } from "./tools/schedules.js";
@@ -37,6 +38,7 @@ export function createMcpServer(
   registerCourseTools(server, db, junctionCtx);
   registerEvaluationTools(server, db);
   registerInstructorTools(server, db);
+  registerDistributionTools(server, db);
 
   // TigerPath tools: requirements + analytics for all scopes, schedule R/W only when auth is present
   if (tigerpathPool) {
