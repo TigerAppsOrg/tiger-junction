@@ -115,6 +115,6 @@ dbTest("topic workload returns only workload comments and the match count", asyn
 dbTest("without topic every comment comes back as before", async () => {
   const out = await callReviews({});
   expect(out.comments).toHaveLength(WORKLOAD_COMMENTS.length + OTHER_COMMENTS.length);
-  expect(out.totalComments).toBe(12);
+  expect(out.totalComments).toBe(WORKLOAD_COMMENTS.length + OTHER_COMMENTS.length);
   expect(out.matchedComments).toBeUndefined();
 });
