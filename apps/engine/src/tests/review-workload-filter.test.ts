@@ -26,6 +26,8 @@ const WORKLOAD_COMMENTS = [
   "A lot of work, honestly.",
   "Heavy workload around midterms.",
   "The problem sets take a long time.",
+  "It took a long time to finish each problem set.",
+  "I spent days completing the psets.",
 ];
 const OTHER_COMMENTS = [
   "Great office hours and a fun lecture.",
@@ -107,7 +109,7 @@ dbTest("topic workload returns only workload comments and the match count", asyn
   expect(out.totalComments).toBe(WORKLOAD_COMMENTS.length + OTHER_COMMENTS.length);
   // Per-term ratings are unchanged.
   expect(out.termRatings[0].rating).toBe(4.2);
-  expect(out.termRatings[0].commentCount).toBe(12);
+  expect(out.termRatings[0].commentCount).toBe(WORKLOAD_COMMENTS.length + OTHER_COMMENTS.length);
 });
 
 dbTest("without topic every comment comes back as before", async () => {

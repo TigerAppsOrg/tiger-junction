@@ -17,8 +17,9 @@ const WORKLOAD_PATTERN = new RegExp(
     String.raw`\btime[- ]consuming\b`,
     String.raw`\ba lot of (?:work|homework)\b`,
     String.raw`\b(?:heavy|light|manageable)\s+(?:work|homework|course\s?load)\b`,
-    // problem sets or psets within the same sentence as a time word
+    // problem sets or psets within the same sentence as a time word, either order
     String.raw`\b(?:problem sets?|p-?sets?)\b[^.!?]{0,40}\b(?:hours?|hrs?|long|time|days?)\b`,
+    String.raw`\b(?:hours?|hrs?|long|time|days?)\b[^.!?]{0,40}\b(?:problem sets?|p-?sets?)\b`,
   ].join("|"),
   "i"
 );
