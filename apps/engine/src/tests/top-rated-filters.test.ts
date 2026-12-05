@@ -17,11 +17,11 @@ const db = url ? drizzle(url) : null;
 // Fixture listings use a fake term so they never collide with imported data.
 const TERM = 9994;
 const OTHER_TERM = 9992;
-const IDS = ["ZZT001", "ZZT002", "ZZT003"];
+const IDS = ["ZZT001", "ZZT002", "ZZT003", "ZZT004"];
 
 type TopRatedRow = { listingId: string; code: string; totalComments: number };
 
-function course(listingId: string, term: number, code: string) {
+function course(listingId: string, term: number, code: string, dists = ["EM"]) {
   return {
     id: `${listingId}-${term}`,
     listingId,
@@ -29,7 +29,7 @@ function course(listingId: string, term: number, code: string) {
     code,
     title: `${code} fixture`,
     description: "fixture",
-    dists: ["EM"],
+    dists,
     gradingBasis: "FUL",
     hasFinal: false,
   };
@@ -43,6 +43,9 @@ beforeAll(async () => {
     course("ZZT001", TERM, "ZZT 101"),
     course("ZZT002", TERM, "ZZT 102"),
     course("ZZT003", OTHER_TERM, "ZZT 103"),
+    // EM in an earlier term but HA in TERM.
+    course("ZZT004", OTHER_TERM, "ZZT 104"),
+    course("ZZT004", TERM, "ZZT 104", ["HA"]),
   ]);
   await db.insert(schema.evaluations).values([
     // Well sampled and offered in TERM.
@@ -52,6 +55,8 @@ beforeAll(async () => {
     { listingId: "ZZT002", evalTerm: "9984", rating: 5.0, numComments: 3 },
     // Well sampled but not offered in TERM.
     { listingId: "ZZT003", evalTerm: "9984", rating: 4.9, numComments: 40 },
+    // Well sampled, offered in TERM, but not EM in TERM.
+    { listingId: "ZZT004", evalTerm: "9984", rating: 4.95, numComments: 50 },
   ]);
 });
 
@@ -99,7 +104,14 @@ dbTest("minComments drops thinly sampled courses and reports totals", async () =
   expect(rows[0].code).toBe("ZZT 101");
 });
 
+dbTest("distribution must hold in the requested term itself", async () => {
+  const em = await callTopRated({ dist: "EM", term: TERM, limit: 500 });
+  expect(em.map((r) => r.listingId)).not.toContain("ZZT004");
+  const ha = await callTopRated({ dist: "HA", term: TERM, limit: 500 });
+  expect(ha.map((r) => r.listingId)).toEqual(["ZZT004"]);
+});
+
 dbTest("without the new filters every fixture still ranks", async () => {
   const rows = await callTopRated({ dist: "EM", limit: 500 });
-  expect(rows.map((r) => r.listingId)).toEqual(["ZZT002", "ZZT003", "ZZT001"]);
+  expect(rows.map((r) => r.listingId)).toEqual(["ZZT002", "ZZT004", "ZZT003", "ZZT001"]);
 });

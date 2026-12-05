@@ -97,20 +97,26 @@ export function registerEvaluationTools(server: McpServer, db: NodePgDatabase) {
       const resultLimit = maxResults ?? 20;
 
       const filterClauses: ReturnType<typeof sql>[] = [];
-      if (department) {
-        filterClauses.push(
-          sql`listing_id IN (SELECT DISTINCT listing_id FROM courses WHERE code ILIKE ${department + "%"})`
-        );
-      }
-      if (dist) {
-        filterClauses.push(
-          sql`listing_id IN (SELECT DISTINCT listing_id FROM courses WHERE ${dist} = ANY(dists))`
-        );
-      }
       if (term !== undefined) {
+        // Code and dists are stored per term, so department and distribution
+        // must hold for the offering in the requested term itself.
+        const offering = [sql`term = ${term}`];
+        if (department) offering.push(sql`code ILIKE ${department + "%"}`);
+        if (dist) offering.push(sql`${dist} = ANY(dists)`);
         filterClauses.push(
-          sql`listing_id IN (SELECT DISTINCT listing_id FROM courses WHERE term = ${term})`
+          sql`listing_id IN (SELECT DISTINCT listing_id FROM courses WHERE ${sql.join(offering, sql` AND `)})`
         );
+      } else {
+        if (department) {
+          filterClauses.push(
+            sql`listing_id IN (SELECT DISTINCT listing_id FROM courses WHERE code ILIKE ${department + "%"})`
+          );
+        }
+        if (dist) {
+          filterClauses.push(
+            sql`listing_id IN (SELECT DISTINCT listing_id FROM courses WHERE ${dist} = ANY(dists))`
+          );
+        }
       }
 
       const whereClause =
