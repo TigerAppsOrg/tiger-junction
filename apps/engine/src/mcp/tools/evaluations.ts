@@ -6,6 +6,24 @@ import * as schema from "../../db/schema.js";
 import { termCodeToName } from "../helpers.js";
 import { buildResolutionError, resolveListingId } from "../resolvers.js";
 
+// Case-insensitive match for comments that talk about workload. Deliberately
+// narrow: missing a few comments is better than returning noise, so bare words
+// like "hours" (office hours), "light" or "heavy" do not match on their own.
+const WORKLOAD_PATTERN = new RegExp(
+  [
+    String.raw`\b\d+(?:\s*(?:-|to)\s*\d+)?\s*(?:hours?|hrs?)\b`, // "10 hours", "8-10 hrs"
+    String.raw`\b(?:hours?|hrs?)\s*(?:per|a|each|every|/)\s*(?:week|wk)\b`, // "hours per week"
+    String.raw`\bwork\s?load\b`, // "workload"
+    String.raw`\btime[- ]consuming\b`,
+    String.raw`\ba lot of (?:work|homework)\b`,
+    String.raw`\b(?:heavy|light|manageable)\s+(?:work|homework|course\s?load)\b`,
+    // problem sets or psets within the same sentence as a time word, either order
+    String.raw`\b(?:problem sets?|p-?sets?)\b[^.!?]{0,40}\b(?:hours?|hrs?|long|time|days?)\b`,
+    String.raw`\b(?:hours?|hrs?|long|time|days?)\b[^.!?]{0,40}\b(?:problem sets?|p-?sets?)\b`,
+  ].join("|"),
+  "i"
+);
+
 export function registerEvaluationTools(server: McpServer, db: NodePgDatabase) {
   server.registerTool(
     "get_course_evaluations",
@@ -163,10 +181,14 @@ export function registerEvaluationTools(server: McpServer, db: NodePgDatabase) {
     "summarize_course_reviews",
     {
       description:
-        "Get the raw student comments and rating for a course so the AI can synthesize a summary. Returns all available comment text.",
+        "Get the raw student comments and rating for a course so the AI can synthesize a summary. Returns all available comment text. Set topic to 'workload' to return only comments that mention workload (hours per week, problem set time, heavy or light load) plus how many matched out of the total.",
       inputSchema: z.object({
         listingId: z.string().optional().describe("Listing ID"),
         code: z.string().optional().describe("Course code (e.g., 'COS 126')"),
+        topic: z
+          .enum(["workload"])
+          .optional()
+          .describe("If 'workload', return only comments that mention workload."),
         term: z
           .string()
           .optional()
@@ -175,7 +197,7 @@ export function registerEvaluationTools(server: McpServer, db: NodePgDatabase) {
           ),
       }),
     },
-    async ({ listingId, code, term }) => {
+    async ({ listingId, code, term, topic }) => {
       const termForCodeLookup = term ? Number.parseInt(term, 10) : undefined;
       const resolvedListing = await resolveListingId(db, {
         listingId,
@@ -226,6 +248,9 @@ export function registerEvaluationTools(server: McpServer, db: NodePgDatabase) {
         });
       }
 
+      const matched =
+        topic === "workload" ? allComments.filter((c) => WORKLOAD_PATTERN.test(c)) : undefined;
+
       return {
         content: [
           {
@@ -235,7 +260,8 @@ export function registerEvaluationTools(server: McpServer, db: NodePgDatabase) {
                 listingId: resolvedListing.value,
                 termRatings,
                 totalComments: allComments.length,
-                comments: allComments,
+                ...(matched && { topic, matchedComments: matched.length }),
+                comments: matched ?? allComments,
               },
               null,
               2
