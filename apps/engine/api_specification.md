@@ -36,8 +36,8 @@ Connected via `REDIS_URL` env var. Uses `node-redis` wrapped in `RedisCache`.
 - **Default TTL:** 6 hours
 - **Cache pattern:** `getOrSetJson(key, loader)` — returns cached value or runs `loader`, stores result, and returns it.
 - **Key patterns:**
-  - `courses:all` — all courses with instructors
-  - `courses:term:{term}` — courses for a specific term
+  - `courses:v2:all` — all courses with instructors and ratings
+  - `courses:v2:term:{term}` — courses for a specific term
 
 Used by: `GET /api/courses/all`, `GET /api/courses/:term`. All other endpoints hit Postgres directly.
 
@@ -98,11 +98,11 @@ Detailed health check with system metrics.
 
 #### `GET /api/courses/all`
 
-Get all courses across all terms with instructor information.
+Get all courses across all terms with instructor information and course evaluation ratings.
 
 | | |
 |---|---|
-| **Data source** | Redis (`courses:all`) → PostgreSQL (`courses` LEFT JOIN `course_instructor_map` LEFT JOIN `instructors`) |
+| **Data source** | Redis (`courses:v2:all`) → PostgreSQL (`courses` LEFT JOIN `course_instructor_map` LEFT JOIN `instructors` LEFT JOIN an aggregate of `evaluations` on `listing_id`) |
 | **Auth** | None (TODO) |
 
 **Response 200:**
@@ -122,6 +122,9 @@ Get all courses across all terms with instructor information.
       "dists": ["QCR"],
       "gradingBasis": "GRD",
       "hasFinal": true,
+      "rating": 4.5,
+      "ratingTerm": "1252",
+      "numComments": 120,
       "instructors": [
         { "netid": "abc123", "name": "John Doe", "email": "jdoe@princeton.edu" }
       ]
@@ -130,15 +133,17 @@ Get all courses across all terms with instructor information.
 }
 ```
 
+`rating` is the rating from the most recent evaluated term (highest `eval_term`) and `ratingTerm` is that term. Both are `null` when the course has no evaluations. `numComments` is the total across all evaluated terms and is `0` when there are none.
+
 ---
 
 #### `GET /api/courses/:term`
 
-Get all courses for a specific term with instructor information.
+Get all courses for a specific term with instructor information and course evaluation ratings.
 
 | | |
 |---|---|
-| **Data source** | Redis (`courses:term:{term}`) → PostgreSQL (`courses` LEFT JOIN `course_instructor_map` LEFT JOIN `instructors`, filtered by `courses.term`) |
+| **Data source** | Redis (`courses:v2:term:{term}`) → PostgreSQL (`courses` LEFT JOIN `course_instructor_map` LEFT JOIN `instructors` LEFT JOIN an aggregate of `evaluations` on `listing_id`, filtered by `courses.term`) |
 | **Auth** | None (TODO) |
 | **Params** | `term` (number, path) — term code, e.g. `1262` |
 

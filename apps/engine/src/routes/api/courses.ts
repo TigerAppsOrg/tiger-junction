@@ -3,9 +3,28 @@
 
 import { type FastifyPluginAsync } from "fastify";
 import * as schema from "../../db/schema.js";
-import { eq, asc } from "drizzle-orm";
+import { eq, asc, sql } from "drizzle-orm";
 
 const coursesRoutes: FastifyPluginAsync = async (app) => {
+  // One row per listing: rating from the latest evaluated term, that term, and total comments.
+  const evalSummary = () =>
+    app.db.db
+      .select({
+        listingId: schema.evaluations.listingId,
+        rating: sql<
+          number | null
+        >`(array_agg(${schema.evaluations.rating} order by ${schema.evaluations.evalTerm} desc))[1]`.as(
+          "latest_rating"
+        ),
+        ratingTerm: sql<string | null>`max(${schema.evaluations.evalTerm})`.as("rating_term"),
+        numComments: sql<number>`coalesce(sum(${schema.evaluations.numComments}), 0)::int`.as(
+          "total_comments"
+        ),
+      })
+      .from(schema.evaluations)
+      .groupBy(schema.evaluations.listingId)
+      .as("eval_summary");
+
   // GET /api/courses/all - Get all courses across all terms with instructors
   app.get(
     "/all",
@@ -34,6 +53,9 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
                     dists: { type: "array", items: { type: "string" }, nullable: true },
                     gradingBasis: { type: "string" },
                     hasFinal: { type: "boolean", nullable: true },
+                    rating: { type: "number", nullable: true },
+                    ratingTerm: { type: "string", nullable: true },
+                    numComments: { type: "number" },
                     instructors: {
                       type: "array",
                       items: {
@@ -66,6 +88,7 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
         const cache = app.redis;
 
         const loader = async () => {
+          const evals = evalSummary();
           const rows = await app.db.db
             .select({
               id: schema.courses.id,
@@ -78,6 +101,9 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
               dists: schema.courses.dists,
               gradingBasis: schema.courses.gradingBasis,
               hasFinal: schema.courses.hasFinal,
+              rating: evals.rating,
+              ratingTerm: evals.ratingTerm,
+              numComments: evals.numComments,
               instructorNetid: schema.instructors.netid,
               instructorName: schema.instructors.name,
               instructorEmail: schema.instructors.email,
@@ -91,6 +117,7 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
               schema.instructors,
               eq(schema.courseInstructorMap.instructorId, schema.instructors.netid)
             )
+            .leftJoin(evals, eq(schema.courses.listingId, evals.listingId))
             .orderBy(asc(schema.courses.code));
 
           const coursesMap = new Map();
@@ -107,6 +134,9 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
                 dists: row.dists,
                 gradingBasis: row.gradingBasis,
                 hasFinal: row.hasFinal,
+                rating: row.rating,
+                ratingTerm: row.ratingTerm,
+                numComments: row.numComments ?? 0,
                 instructors: [],
               });
             }
@@ -124,7 +154,7 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
         };
 
         if (cache) {
-          const courses = await cache.getOrSetJson("courses:all", loader);
+          const courses = await cache.getOrSetJson("courses:v2:all", loader);
           return reply.code(200).send({ success: true, count: courses.length, data: courses });
         }
 
@@ -173,6 +203,9 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
                     dists: { type: "array", items: { type: "string" }, nullable: true },
                     gradingBasis: { type: "string" },
                     hasFinal: { type: "boolean", nullable: true },
+                    rating: { type: "number", nullable: true },
+                    ratingTerm: { type: "string", nullable: true },
+                    numComments: { type: "number" },
                     instructors: {
                       type: "array",
                       items: {
@@ -221,6 +254,7 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
         const cache = app.redis;
 
         const loader = async () => {
+          const evals = evalSummary();
           // Get courses with instructors
           const coursesWithInstructors = await app.db.db
             .select({
@@ -234,6 +268,9 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
               dists: schema.courses.dists,
               gradingBasis: schema.courses.gradingBasis,
               hasFinal: schema.courses.hasFinal,
+              rating: evals.rating,
+              ratingTerm: evals.ratingTerm,
+              numComments: evals.numComments,
               instructorNetid: schema.instructors.netid,
               instructorName: schema.instructors.name,
               instructorEmail: schema.instructors.email,
@@ -247,6 +284,7 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
               schema.instructors,
               eq(schema.courseInstructorMap.instructorId, schema.instructors.netid)
             )
+            .leftJoin(evals, eq(schema.courses.listingId, evals.listingId))
             .where(eq(schema.courses.term, term))
             .orderBy(asc(schema.courses.code));
 
@@ -265,6 +303,9 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
                 dists: row.dists,
                 gradingBasis: row.gradingBasis,
                 hasFinal: row.hasFinal,
+                rating: row.rating,
+                ratingTerm: row.ratingTerm,
+                numComments: row.numComments ?? 0,
                 instructors: [],
               });
             }
@@ -281,7 +322,7 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
           return Array.from(coursesMap.values());
         };
 
-        const cacheKey = `courses:term:${term}`;
+        const cacheKey = `courses:v2:term:${term}`;
 
         if (cache) {
           const courses = await cache.getOrSetJson(cacheKey, loader);
