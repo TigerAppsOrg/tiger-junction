@@ -9,6 +9,8 @@ import * as schema from "../../db/schema.js";
 import { formatSection, termCodeToName, daysToBitmask, timeToValue } from "../helpers.js";
 import { buildResolutionError, resolveCourseInput } from "../resolvers.js";
 import type { AuthContext } from "../context.js";
+import OIT_API from "../../oit/index.js";
+import type { OIT_CourseDetails } from "../../oit/types.js";
 
 /**
  * Calculate true enrollment by grouping sections by type.
@@ -50,11 +52,64 @@ interface JunctionContext {
   authContext?: AuthContext;
 }
 
+/** Fetches registrar details. `term` is the term code as a string, `courseId` is the listing id. */
+export type CourseDetailsSource = (term: string, courseId: string) => Promise<OIT_CourseDetails>;
+
+export interface CourseToolOptions {
+  detailsSource?: CourseDetailsSource;
+  detailsTimeoutMs?: number;
+}
+
+let defaultOit: OIT_API | null = null;
+const defaultDetailsSource: CourseDetailsSource = (term, courseId) => {
+  defaultOit ??= new OIT_API(); // lazy so servers without OIT credentials still start
+  return defaultOit.getCourseDetails(term, courseId);
+};
+
+/** Returns the registrar details, or null on any failure or timeout. Never throws. */
+async function fetchRegistrarDetails(
+  source: CourseDetailsSource,
+  term: number,
+  listingId: string,
+  timeoutMs: number
+): Promise<OIT_CourseDetails | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      source(String(term), listingId),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return null; // error text can carry tokens, so it is dropped on purpose
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function toSeatReservations(details: OIT_CourseDetails) {
+  const raw: unknown = details.seat_reservations?.seat_reservation;
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return list.map((r: { class_section?: string; description?: string; enrl_cap?: string }) => {
+    const cap = Number.parseInt(r.enrl_cap ?? "", 10);
+    return {
+      section: r.class_section ?? null,
+      description: r.description ?? null,
+      cap: Number.isNaN(cap) ? null : cap,
+    };
+  });
+}
+
 export function registerCourseTools(
   server: McpServer,
   db: NodePgDatabase,
-  junctionCtx?: JunctionContext
+  junctionCtx?: JunctionContext,
+  options: CourseToolOptions = {}
 ) {
+  const detailsSource = options.detailsSource ?? defaultDetailsSource;
+  const detailsTimeoutMs = options.detailsTimeoutMs ?? 4000;
+
   server.registerTool(
     "search_courses",
     {
@@ -417,6 +472,12 @@ export function registerCourseTools(
         .orderBy(asc(schema.sections.id));
 
       const meetingTimes = sections.map(formatSection);
+      const registrar = await fetchRegistrarDetails(
+        detailsSource,
+        course.term,
+        course.listingId,
+        detailsTimeoutMs
+      );
 
       return {
         content: [
@@ -430,6 +491,11 @@ export function registerCourseTools(
                 ...course,
                 instructors,
                 meetingTimes,
+                registrarDetailsUnavailable: registrar === null,
+                ...(registrar && {
+                  prerequisites: registrar.other_restrictions ?? null,
+                  otherRequirements: registrar.other_requirements ?? null,
+                }),
               },
               null,
               2
@@ -478,6 +544,12 @@ export function registerCourseTools(
         .orderBy(asc(schema.sections.id));
 
       const formatted = sections.map(formatSection);
+      const registrar = await fetchRegistrarDetails(
+        detailsSource,
+        resolved.value.term,
+        resolved.value.listingId,
+        detailsTimeoutMs
+      );
 
       return {
         content: [
@@ -491,6 +563,8 @@ export function registerCourseTools(
                 code: resolved.value.code,
                 count: formatted.length,
                 sections: formatted,
+                registrarDetailsUnavailable: registrar === null,
+                ...(registrar && { seatReservations: toSeatReservations(registrar) }),
               },
               null,
               2
