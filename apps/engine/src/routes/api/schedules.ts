@@ -56,7 +56,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
 
       try {
@@ -141,7 +140,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { userId, term, title, relativeId, isPublic } = request.body as {
         userId: number;
         term: number;
@@ -243,7 +241,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
       const { title } = request.body as { title: string };
 
@@ -322,7 +319,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
 
       try {
@@ -398,7 +394,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
 
       try {
@@ -481,7 +476,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
       const { courseId, color, isComplete, confirms } = request.body as {
         courseId: string;
@@ -595,7 +589,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
       const { courses } = request.body as {
         courses: Array<{
@@ -659,6 +652,7 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
         },
         body: {
           type: "object",
+          additionalProperties: false,
           properties: {
             color: { type: "number" },
             isComplete: { type: "boolean" },
@@ -700,7 +694,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId, courseId } = request.params as { scheduleId: number; courseId: string };
       const updateData = request.body as {
         color?: number;
@@ -782,7 +775,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId, courseId } = request.params as { scheduleId: number; courseId: string };
 
       try {
@@ -851,7 +843,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
 
       try {
@@ -918,7 +909,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
 
       try {
@@ -995,7 +985,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
       const { eventId } = request.body as { eventId: number };
 
@@ -1070,7 +1059,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId, eventId } = request.params as { scheduleId: number; eventId: number };
 
       try {
@@ -1139,7 +1127,6 @@ const schedulesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { scheduleId } = request.params as { scheduleId: number };
 
       try {

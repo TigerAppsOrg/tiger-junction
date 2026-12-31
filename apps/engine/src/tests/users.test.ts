@@ -1,5 +1,5 @@
 import { describe, test, expect, afterAll } from "bun:test";
-import { getApp, closeApp } from "./setup";
+import { getStudentApp as getApp, closeApp } from "./setup";
 
 afterAll(async () => {
   await closeApp();
@@ -39,15 +39,14 @@ describe("GET /api/users/:userId/schedules", () => {
     }
   });
 
-  test("returns empty for nonexistent user", async () => {
+  test("refuses another user", async () => {
     const app = await getApp();
     const res = await app.inject({
       method: "GET",
       url: "/api/users/999999/schedules",
     });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.json().count).toBe(0);
+    expect(res.statusCode).toBe(403);
   });
 
   test("rejects non-numeric userId", async () => {
@@ -79,14 +78,13 @@ describe("GET /api/users/:userId/events", () => {
     }
   });
 
-  test("returns empty for nonexistent user", async () => {
+  test("refuses another user", async () => {
     const app = await getApp();
     const res = await app.inject({
       method: "GET",
       url: "/api/users/999999/events",
     });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.json().count).toBe(0);
+    expect(res.statusCode).toBe(403);
   });
 });

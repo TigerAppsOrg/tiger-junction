@@ -56,7 +56,6 @@ const eventsRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { userId, title, times } = request.body as {
         userId: number;
         title: string;
@@ -110,6 +109,7 @@ const eventsRoutes: FastifyPluginAsync = async (app) => {
         },
         body: {
           type: "object",
+          additionalProperties: false,
           properties: {
             title: { type: "string" },
             times: { type: "object" },
@@ -149,7 +149,6 @@ const eventsRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { eventId } = request.params as { eventId: number };
       const updateData = request.body as {
         title?: string;
@@ -224,7 +223,6 @@ const eventsRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { eventId } = request.params as { eventId: number };
 
       try {
@@ -297,7 +295,6 @@ const eventsRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { eventId } = request.params as { eventId: number };
 
       try {

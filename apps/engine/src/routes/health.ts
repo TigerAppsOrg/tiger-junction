@@ -3,6 +3,7 @@
 
 import { type FastifyPluginAsync } from "fastify";
 import os from "os";
+import { requireToken } from "../auth.js";
 
 const healthRoutes: FastifyPluginAsync = async (app) => {
   app.get(
@@ -33,6 +34,7 @@ const healthRoutes: FastifyPluginAsync = async (app) => {
   app.get(
     "/detailed",
     {
+      onRequest: requireToken("catalog"),
       schema: {
         tags: ["Health"],
         summary: "Detailed health check",

@@ -13,8 +13,29 @@ on:
       - main
 
 jobs:
-  EngineImportTests:
+  EngineTests:
     runs-on: ubuntu-latest
+    env:
+      POSTGRES_URL: postgresql://junction:junction_password@localhost:5432/junction_db
+      REDIS_URL: redis://localhost:6379
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: junction
+          POSTGRES_PASSWORD: junction_password
+          POSTGRES_DB: junction_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U junction -d junction_db"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -26,6 +47,12 @@ jobs:
       - name: Test OIT import response handling
         working-directory: apps/engine
         run: bun test src/tests/oit-import.test.ts
+      - name: Apply database migrations
+        working-directory: apps/engine
+        run: bunx drizzle-kit migrate
+      - name: Test access control
+        working-directory: apps/engine
+        run: bun test src/tests/access.test.ts src/tests/ownership.test.ts
 
   StellicGatewayTests:
     runs-on: ubuntu-latest

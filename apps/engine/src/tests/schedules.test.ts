@@ -1,5 +1,5 @@
 import { describe, test, expect, afterAll, beforeAll } from "bun:test";
-import { getApp, closeApp } from "./setup";
+import { getStudentApp as getApp, closeApp } from "./setup";
 
 let testScheduleId: number;
 

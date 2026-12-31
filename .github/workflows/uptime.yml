@@ -15,17 +15,20 @@ jobs:
         run: |
           set -e
           fail=0
-          for target in "engine http://52.45.218.243/health" "ask-gateway http://52.45.218.243/ask/health" "mcp http://52.45.218.243/mcp" "stellic-gateway https://52.45.218.243/stellic/health"; do
-            name=${target%% *}; url=${target#* }
-            if [ "$name" = "mcp" ]; then
-              code=$(curl -s -m 15 -o /dev/null -w "%{http_code}" -X POST "$url" \
-                -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
-                -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' || echo 000)
-            else
-              code=$(curl -s -m 15 -o /dev/null -w "%{http_code}" "$url" || echo 000)
-            fi
-            echo "$name -> HTTP $code"
-            [ "$code" = "200" ] || fail=1
+          # The last three are sent without a token on purpose: 401 is the healthy
+          # answer. A 2xx or 4xx other than 401 means auth is off, and 503 means the
+          # service has no token configured.
+          for target in \
+            "200 engine http://52.45.218.243/health" \
+            "200 ask-gateway http://52.45.218.243/ask/health" \
+            "200 stellic-gateway https://52.45.218.243/stellic/health" \
+            "401 mcp-auth http://52.45.218.243/mcp" \
+            "401 engine-api-auth http://52.45.218.243/api/courses/1272" \
+            "401 ask-gateway-auth http://52.45.218.243/ask/ask/quota?netid="; do
+            read -r want name url <<< "$target"
+            code=$(curl -s -m 15 -o /dev/null -w "%{http_code}" "$url" || echo 000)
+            echo "$name -> HTTP $code (want $want)"
+            [ "$code" = "$want" ] || fail=1
           done
           exit $fail
 

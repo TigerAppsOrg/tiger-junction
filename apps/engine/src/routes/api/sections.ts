@@ -65,7 +65,6 @@ const sectionsRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { term } = request.params as { term: number };
 
       if (!term || isNaN(term)) {
