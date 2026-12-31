@@ -75,7 +75,6 @@ export function requireToken(access: Access) {
 }
 
 type OwnedIds = {
-  netid?: string;
   userId?: number;
   scheduleId?: number;
   eventId?: number;
@@ -94,16 +93,18 @@ export async function requireOwner(request: FastifyRequest, reply: FastifyReply)
   const netid = typeof header === "string" ? header.trim().toLowerCase() : "";
   if (!netid) return deny(403, "An x-user-netid header is required.");
 
+  // TigerSnatch routes name the student in the path and nothing else, and that
+  // student may have no engine account. Only the path counts: a netid in a body
+  // is caller-supplied text, and must never stand in for the checks below.
+  const { netid: pathNetid } = request.params as { netid?: string };
+  if (pathNetid !== undefined) {
+    if (pathNetid.toLowerCase() === netid) return;
+    return deny(403, "That data belongs to another student.");
+  }
+
   const named = [request.params, request.body].filter(
     (source): source is OwnedIds => typeof source === "object" && source !== null
   );
-
-  // TigerSnatch routes name the student directly, and that student may have no
-  // engine account.
-  if (named.some((ids) => ids.netid !== undefined && ids.netid.toLowerCase() !== netid)) {
-    return deny(403, "That data belongs to another student.");
-  }
-  if (named.some((ids) => ids.netid !== undefined)) return;
 
   const db = request.server.db.db;
   const accounts = await db

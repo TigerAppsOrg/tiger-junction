@@ -117,6 +117,22 @@ describe("student data", () => {
     expect(events.map((e) => e.title)).toEqual([ben.netid]);
   });
 
+  test("a netid in the body does not stand in for the ownership check", async () => {
+    for (const [method, url, payload] of requests(ben)) {
+      if (method === "GET") continue;
+      const res = await as(ann.netid, method, url, { ...payload, netid: ann.netid });
+      expect({ label: `${method} ${url}`, refused: [403, 404].includes(res.statusCode) }).toEqual({
+        label: `${method} ${url}`,
+        refused: true,
+      });
+    }
+    const [schedule] = await app.db.db
+      .select()
+      .from(schema.schedules)
+      .where(eq(schema.schedules.id, ben.scheduleId));
+    expect(schedule?.title).toBe(ben.netid);
+  });
+
   test("another student's schedule looks the same as a missing one", async () => {
     const theirs = await as(ann.netid, "GET", `/api/schedules/${ben.scheduleId}`);
     const missing = await as(ann.netid, "GET", "/api/schedules/99999999");
