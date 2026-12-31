@@ -2,16 +2,10 @@ import { randomUUID } from "node:crypto";
 import { type FastifyPluginAsync, type FastifyReply, type FastifyRequest } from "fastify";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
+import { accessError } from "../auth.js";
 import { createMcpServer } from "../mcp/index.js";
 import type { McpToolScope } from "../mcp/index.js";
 import type { AuthContext } from "../mcp/context.js";
-
-function extractBearerToken(headerValue: string | undefined): string | null {
-  if (!headerValue) return null;
-  const [scheme, token] = headerValue.trim().split(/\s+/, 2);
-  if (!scheme || !token || scheme.toLowerCase() !== "bearer") return null;
-  return token;
-}
 
 function rpcError(code: number, message: string) {
   return {
@@ -27,6 +21,15 @@ interface McpRouteOptions {
 
 const mcpRoutes: FastifyPluginAsync<McpRouteOptions> = async (app, opts) => {
   const scope = opts.scope ?? "full";
+
+  // Student identity comes from headers the caller sets, so only services
+  // holding the student token get this far. Errors are JSON-RPC shaped.
+  app.addHook("onRequest", async (request, reply) => {
+    const denied = accessError(request, "student");
+    if (!denied) return;
+    if (denied.status === 401) reply.header("www-authenticate", "Bearer");
+    return reply.code(denied.status).send(rpcError(-32001, denied.message));
+  });
 
   // Accept empty JSON bodies on this plugin's routes. Without this, DELETE /
   // requests from clients that set `content-type: application/json` but send
@@ -81,17 +84,6 @@ const mcpRoutes: FastifyPluginAsync<McpRouteOptions> = async (app, opts) => {
 
   const serve = async (request: FastifyRequest, reply: FastifyReply) => {
     const requestId = (request.headers["x-request-id"] as string | undefined) ?? randomUUID();
-    const requiredToken = process.env.MCP_ACCESS_TOKEN?.trim();
-    const authHeader = request.headers.authorization;
-    const bearerToken = typeof authHeader === "string" ? extractBearerToken(authHeader) : null;
-
-    if (requiredToken && bearerToken !== requiredToken) {
-      app.log.warn({ requestId, method: request.method }, "Rejected unauthorized MCP request");
-      return reply
-        .code(401)
-        .send(rpcError(-32001, "Unauthorized: missing or invalid bearer token."));
-    }
-
     reply.hijack();
     try {
       await nodeHandler(request.raw, reply.raw, request.body);

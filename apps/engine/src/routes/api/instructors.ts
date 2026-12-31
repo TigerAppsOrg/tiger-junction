@@ -50,7 +50,6 @@ const instructorsRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       try {
         const instructors = await app.db.db
           .select()
@@ -126,7 +125,6 @@ const instructorsRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { netid } = request.params as { netid: string };
 
       try {

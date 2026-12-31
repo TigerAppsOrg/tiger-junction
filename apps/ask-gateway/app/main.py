@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import uuid
 
@@ -13,7 +14,10 @@ from .models import AskStreamRequest
 from .usage_tracker import get_user_usage_async
 from . import supabase_store
 
-app = FastAPI(title="Ask Gateway", version="1.0.0")
+# A private service: no public route listing.
+app = FastAPI(
+    title="Ask Gateway", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None
+)
 
 # uvicorn's --log-level only configures its own loggers; without a handler the
 # app's INFO records (e.g. the per-iteration cache telemetry) are dropped at
@@ -36,10 +40,14 @@ def get_chat_service(settings: Settings = Depends(get_settings)) -> ChatService:
 
 
 def _validate_gateway_auth(settings: Settings, authorization: str | None) -> None:
-    if not settings.gateway_api_token:
-        return
-    expected = f"Bearer {settings.gateway_api_token}"
-    if authorization != expected:
+    # Callers name the student they act for, so only a service holding the token
+    # may call. With no token configured nobody is trusted: refuse, never open up.
+    token = settings.gateway_api_token.strip()
+    if not token:
+        logger.error("ASK_GATEWAY_API_TOKEN is not set; refusing request")
+        raise HTTPException(status_code=503, detail="Gateway access is not configured")
+    expected = f"Bearer {token}"
+    if not hmac.compare_digest((authorization or "").encode(), expected.encode()):
         raise HTTPException(status_code=401, detail="Unauthorized gateway request")
 
 

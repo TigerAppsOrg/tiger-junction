@@ -4,8 +4,6 @@ import type { AddressInfo } from "node:net";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { getApp, closeApp } from "./setup";
 
-process.env.MCP_ACCESS_TOKEN = "test-mcp-token";
-
 const MCP_HEADERS = {
   "content-type": "application/json",
   accept: "application/json, text/event-stream",

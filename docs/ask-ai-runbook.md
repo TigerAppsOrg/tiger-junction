@@ -6,7 +6,7 @@ Operational guide for Ask AI (PrincetonCourses -> Ask Gateway -> Junction MCP).
 
 ### Engine (`apps/engine`)
 
-- `MCP_ACCESS_TOKEN`
+- `MCP_ACCESS_TOKEN` (required; comma-separated to accept several)
 - `MCP_SESSION_TTL_MS`
 - `MCP_MAX_SESSIONS_PER_CLIENT`
 - `POSTGRES_URL`
@@ -14,9 +14,9 @@ Operational guide for Ask AI (PrincetonCourses -> Ask Gateway -> Junction MCP).
 
 ### Ask Gateway (`apps/ask-gateway`)
 
-- `ASK_GATEWAY_API_TOKEN`
+- `ASK_GATEWAY_API_TOKEN` (required)
 - `JUNCTION_MCP_URL`
-- `JUNCTION_MCP_TOKEN`
+- `JUNCTION_MCP_TOKEN` (required; same value as the engine's `MCP_ACCESS_TOKEN`)
 - `MCP_PROTOCOL_VERSION`
 - `ASK_TOOL_TIMEOUT_SECONDS`
 - `ASK_CONNECT_TIMEOUT_SECONDS`
@@ -24,7 +24,12 @@ Operational guide for Ask AI (PrincetonCourses -> Ask Gateway -> Junction MCP).
 ### Web (`apps/web`)
 
 - `ASK_GATEWAY_URL`
-- `ASK_GATEWAY_TOKEN`
+- `ASK_GATEWAY_TOKEN` (required; same value as the gateway's `ASK_GATEWAY_API_TOKEN`)
+
+### PrincetonCourses
+
+- `ASK_GATEWAY_URL`
+- `ASK_GATEWAY_TOKEN` (required; same value as the gateway's `ASK_GATEWAY_API_TOKEN`)
 
 ## Logging and Observability
 
@@ -60,6 +65,10 @@ Expected:
   - Check `ASK_GATEWAY_TOKEN` in web and `ASK_GATEWAY_API_TOKEN` in gateway.
 - `Unauthorized: missing or invalid bearer token` from engine MCP
   - Check `JUNCTION_MCP_TOKEN` in gateway and `MCP_ACCESS_TOKEN` in engine.
+- `Access is not configured on this server.` (503) from engine MCP
+  - Set `MCP_ACCESS_TOKEN` in the engine's environment and restart it.
+- `Gateway access is not configured` (503) from the gateway
+  - Set `ASK_GATEWAY_API_TOKEN` in the gateway's environment and restart it.
 - `No identity mapping found for external user`
   - Insert mapping into `external_user_identities` for user onboarding.
 - Frequent `timeout`

@@ -55,7 +55,6 @@ const feedbackRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { userId, feedback: feedbackText } = request.body as {
         userId: number;
         feedback: string;

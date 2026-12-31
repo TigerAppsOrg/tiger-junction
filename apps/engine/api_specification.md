@@ -1,7 +1,8 @@
 # Engine API Specification
 
 **Base URL:** `http://...`
-**Framework:** Fastify 5 with OpenAPI/Swagger (`/docs` for Swagger UI, `/openapi.json` for raw spec)
+**Framework:** Fastify 5 with OpenAPI/Swagger (`/docs` for Swagger UI, `/openapi.json` for raw spec, when `ENABLE_API_DOCS=true`)
+**Auth:** bearer token on every route except `GET /health/`. See "Authentication" in README.md for the two levels.
 
 ---
 
@@ -77,7 +78,7 @@ Detailed health check with system metrics.
 | | |
 |---|---|
 | **Data source** | None (reads `process.memoryUsage()` and `os` module) |
-| **Auth** | None |
+| **Auth** | Catalog token |
 
 **Response 200:**
 ```json
@@ -103,7 +104,7 @@ Get all courses across all terms with instructor information.
 | | |
 |---|---|
 | **Data source** | Redis (`courses:all`) → PostgreSQL (`courses` LEFT JOIN `course_instructor_map` LEFT JOIN `instructors`) |
-| **Auth** | None (TODO) |
+| **Auth** | Catalog token |
 
 **Response 200:**
 ```json
@@ -139,7 +140,7 @@ Get all courses for a specific term with instructor information.
 | | |
 |---|---|
 | **Data source** | Redis (`courses:term:{term}`) → PostgreSQL (`courses` LEFT JOIN `course_instructor_map` LEFT JOIN `instructors`, filtered by `courses.term`) |
-| **Auth** | None (TODO) |
+| **Auth** | Catalog token |
 | **Params** | `term` (number, path) — term code, e.g. `1262` |
 
 **Response 200:** Same shape as `/api/courses/all`.
@@ -155,7 +156,7 @@ Get all sections for a specific course.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`sections` WHERE `course_id = :courseId`) |
-| **Auth** | None (TODO) |
+| **Auth** | Catalog token |
 | **Params** | `courseId` (string, path) — e.g. `"002071-1262"` |
 
 **Response 200:**
@@ -192,7 +193,7 @@ Get all sections for a specific term.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`sections` INNER JOIN `courses` ON `sections.course_id = courses.id`, filtered by `courses.term`) |
-| **Auth** | None (TODO) |
+| **Auth** | Catalog token |
 | **Params** | `term` (number, path) — term code |
 
 **Response 200:** Same shape as course sections, but across all courses in the term.
@@ -210,7 +211,7 @@ Get all instructors, ordered by name.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`instructors`) |
-| **Auth** | None (TODO) |
+| **Auth** | Catalog token |
 
 **Response 200:**
 ```json
@@ -243,7 +244,7 @@ Get a specific instructor by netid.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`instructors` WHERE `netid = :netid`) |
-| **Auth** | None (TODO) |
+| **Auth** | Catalog token |
 | **Params** | `netid` (string, path) |
 
 **Response 200:** `{ "success": true, "data": { ...instructor } }`
@@ -261,7 +262,7 @@ Get all schedules for a user, optionally filtered by term.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`schedules` WHERE `user_id = :userId` [AND `term = :term`]) |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `userId` (number, path) |
 | **Query** | `term` (number, optional) — filter by term |
 
@@ -285,7 +286,7 @@ Get all custom events for a user.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`custom_events` WHERE `user_id = :userId`) |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `userId` (number, path) |
 
 **Response 200:**
@@ -312,7 +313,7 @@ Create a new schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL INSERT → `schedules` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Request body:**
 ```json
@@ -344,7 +345,7 @@ Get a specific schedule by ID.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`schedules` WHERE `id = :scheduleId`) |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `scheduleId` (number, path) |
 
 **Response 200:** `{ "success": true, "data": { ...schedule } }`
@@ -360,7 +361,7 @@ Update a schedule's title.
 | | |
 |---|---|
 | **Data source** | PostgreSQL UPDATE → `schedules` WHERE `id = :scheduleId` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `scheduleId` (number, path) |
 
 **Request body:**
@@ -381,7 +382,7 @@ Delete a schedule. Cascading deletes remove associated course/event mappings.
 | | |
 |---|---|
 | **Data source** | PostgreSQL DELETE → `schedules` WHERE `id = :scheduleId` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `scheduleId` (number, path) |
 
 **Response 200:** `{ "success": true, "message": "Schedule deleted successfully" }`
@@ -397,7 +398,7 @@ Get all course associations for a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`schedule_course_map` WHERE `schedule_id = :scheduleId`) |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Response 200:**
 ```json
@@ -419,7 +420,7 @@ Add a course to a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL INSERT → `schedule_course_map` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Request body:**
 
@@ -441,7 +442,7 @@ Bulk add multiple courses to a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL bulk INSERT → `schedule_course_map` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Request body:**
 ```json
@@ -464,7 +465,7 @@ Update course metadata (color, section selections) in a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL UPDATE → `schedule_course_map` WHERE (`schedule_id`, `course_id`) |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Request body (all optional):**
 
@@ -487,7 +488,7 @@ Remove a single course from a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL DELETE → `schedule_course_map` WHERE (`schedule_id`, `course_id`) |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Response 200:** `{ "success": true, "message": "Course removed from schedule" }`
 
@@ -502,7 +503,7 @@ Clear all courses from a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL DELETE → `schedule_course_map` WHERE `schedule_id = :scheduleId` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Response 200:** `{ "success": true, "message": "All courses cleared from schedule", "count": 3 }`
 
@@ -515,7 +516,7 @@ Get all event associations for a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`schedule_event_map` WHERE `schedule_id = :scheduleId`) |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Response 200:**
 ```json
@@ -531,7 +532,7 @@ Add an event to a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL INSERT → `schedule_event_map` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Request body:**
 ```json
@@ -549,7 +550,7 @@ Remove an event from a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL DELETE → `schedule_event_map` WHERE (`schedule_id`, `custom_event_id`) |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Response 200:** `{ "success": true, "message": "Event removed from schedule" }`
 
@@ -564,7 +565,7 @@ Clear all events from a schedule.
 | | |
 |---|---|
 | **Data source** | PostgreSQL DELETE → `schedule_event_map` WHERE `schedule_id = :scheduleId` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Response 200:** `{ "success": true, "message": "All events cleared from schedule", "count": 2 }`
 
@@ -579,7 +580,7 @@ Create a new custom event.
 | | |
 |---|---|
 | **Data source** | PostgreSQL INSERT → `custom_events` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Request body:**
 
@@ -602,7 +603,7 @@ Update a custom event's title or times.
 | | |
 |---|---|
 | **Data source** | PostgreSQL UPDATE → `custom_events` WHERE `id = :eventId` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `eventId` (number, path) |
 
 **Request body (all optional):**
@@ -625,7 +626,7 @@ Delete a custom event. Cascading deletes remove `schedule_event_map` entries.
 | | |
 |---|---|
 | **Data source** | PostgreSQL DELETE → `custom_events` WHERE `id = :eventId` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `eventId` (number, path) |
 
 **Response 200:** `{ "success": true, "message": "Event deleted successfully" }`
@@ -641,7 +642,7 @@ Get all schedule associations for an event.
 | | |
 |---|---|
 | **Data source** | PostgreSQL (`schedule_event_map` WHERE `custom_event_id = :eventId`) |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `eventId` (number, path) |
 
 **Response 200:**
@@ -660,7 +661,7 @@ Submit user feedback.
 | | |
 |---|---|
 | **Data source** | PostgreSQL INSERT → `feedback` |
-| **Auth** | None (TODO) |
+| **Auth** | Student token and matching `x-user-netid` |
 
 **Request body:**
 
@@ -696,7 +697,7 @@ Add a user to a class waitlist.
 | | |
 |---|---|
 | **Data source** | External HTTP → `{SNATCH_URL}/junction/add_to_waitlist/{netid}/{classid}` |
-| **Auth** | Proxied via `Authorization: <SNATCH_TOKEN>` header |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `netid` (string), `classid` (string) |
 
 **Response 200:** `{ "netid": "ab1234", "classid": "12345", "success": true, "message": "Successfully added to waitlist" }`
@@ -712,7 +713,7 @@ Remove a user from a class waitlist.
 | | |
 |---|---|
 | **Data source** | External HTTP → `{SNATCH_URL}/junction/remove_from_waitlist/{netid}/{classid}` |
-| **Auth** | Proxied via `Authorization: <SNATCH_TOKEN>` header |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `netid` (string), `classid` (string) |
 
 **Response 200:** `{ "netid": "ab1234", "classid": "12345", "success": true, "message": "Successfully removed from waitlist" }`
@@ -726,7 +727,7 @@ Get a user's waitlist data.
 | | |
 |---|---|
 | **Data source** | External HTTP → `{SNATCH_URL}/junction/get_user_data/{netid}` (note: uses POST method upstream despite being a GET route) |
-| **Auth** | Proxied via `Authorization: <SNATCH_TOKEN>` header |
+| **Auth** | Student token and matching `x-user-netid` |
 | **Params** | `netid` (string) |
 
 **Response 200:** `{ "netid": "ab1234", "success": true, "message": "Successfully got user data" }`

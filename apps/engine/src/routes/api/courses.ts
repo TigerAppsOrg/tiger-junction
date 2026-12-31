@@ -61,7 +61,6 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       try {
         const cache = app.redis;
 
@@ -207,7 +206,6 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { term } = request.params as { term: number };
 
       if (!term || isNaN(term)) {
@@ -350,7 +348,6 @@ const coursesRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { courseId } = request.params as { courseId: string };
 
       try {

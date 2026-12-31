@@ -46,8 +46,13 @@ source or workflow logs. Local development uses `.env.example` and an `.env` fil
 
 ## Endpoints
 
-- `GET /health` - health check
+- `GET /health` - health check, public
 - `POST /ask/stream` - SSE chat stream
+- `GET /ask/quota`, `GET /ask/conversations`, `GET /ask/conversations/{id}/messages`
+
+Every `/ask/*` route needs `Authorization: Bearer <ASK_GATEWAY_API_TOKEN>`. With no
+token configured they answer 503. The caller names the student in `netid`, so give
+the token only to services that verify a Princeton sign-in and take the netid from it.
 
 ## Run locally
 

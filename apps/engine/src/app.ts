@@ -8,6 +8,7 @@ import sensible from "@fastify/sensible";
 import swagger from "@fastify/swagger";
 import swaggerUI from "@fastify/swagger-ui";
 
+import { requireOwner, requireToken } from "./auth.ts";
 import healthRoutes from "./routes/health.ts";
 import coursesRoutes from "./routes/api/courses.ts";
 import sectionsRoutes from "./routes/api/sections.ts";
@@ -25,15 +26,7 @@ import tigerpathDbPlugin from "./plugins/tigerpath-db.ts";
 import snatchRoutes from "./routes/snatch.ts";
 import mcpRoutes from "./routes/mcp.ts";
 
-export async function build(opts?: { logger?: boolean }): Promise<FastifyInstance> {
-  const app = Fastify({ logger: opts?.logger ?? true });
-
-  app.register(
-    fp(async (app) => {
-      await app.register(sensible);
-    })
-  );
-
+async function registerDocs(app: FastifyInstance): Promise<void> {
   await app.register(swagger, {
     openapi: {
       openapi: "3.0.0",
@@ -75,6 +68,53 @@ export async function build(opts?: { logger?: boolean }): Promise<FastifyInstanc
     }
     return reply.send(spec);
   });
+}
+
+/**
+ * Every route the engine serves, grouped by who may call it. `/health/` is the
+ * only public one. A new route belongs in one of these groups; the access tests
+ * fail on any that answers without a token.
+ */
+export function registerRoutes(app: FastifyInstance): void {
+  app.register(healthRoutes, { prefix: "/health" });
+
+  app.register(async (catalog) => {
+    catalog.addHook("onRequest", requireToken("catalog"));
+    catalog.register(coursesRoutes, { prefix: "/api/courses" });
+    catalog.register(sectionsRoutes, { prefix: "/api/sections" });
+    catalog.register(instructorsRoutes, { prefix: "/api/instructors" });
+    catalog.register(evaluationsRoutes, { prefix: "/api/evaluations" });
+  });
+
+  app.register(async (student) => {
+    student.addHook("onRequest", requireToken("student"));
+    student.addHook("preHandler", requireOwner);
+    student.register(schedulesRoutes, { prefix: "/api/schedules" });
+    student.register(usersRoutes, { prefix: "/api/users" });
+    student.register(eventsRoutes, { prefix: "/api/events" });
+    student.register(feedbackRoutes, { prefix: "/api/feedback" });
+    student.register(snatchRoutes, { prefix: "/snatch" });
+  });
+
+  // These check the student token themselves, to answer in JSON-RPC.
+  app.register(mcpRoutes, { prefix: "/mcp", scope: "full" });
+  app.register(mcpRoutes, { prefix: "/princetoncourses/mcp", scope: "princetoncourses" });
+  app.register(mcpRoutes, { prefix: "/junction/mcp", scope: "junction" });
+  app.register(mcpRoutes, { prefix: "/snatch/mcp", scope: "snatch" });
+  app.register(mcpRoutes, { prefix: "/path/mcp", scope: "path" });
+}
+
+export async function build(opts?: { logger?: boolean }): Promise<FastifyInstance> {
+  const app = Fastify({ logger: opts?.logger ?? true });
+
+  app.register(
+    fp(async (app) => {
+      await app.register(sensible);
+    })
+  );
+
+  // The route listing is for development. Production leaves this unset.
+  if (process.env.ENABLE_API_DOCS === "true") await registerDocs(app);
 
   await app.register(dbPlugin);
   await app.register(redisPlugin);
@@ -82,21 +122,7 @@ export async function build(opts?: { logger?: boolean }): Promise<FastifyInstanc
   await app.register(snatchDbPlugin);
   await app.register(tigerpathDbPlugin);
 
-  app.register(healthRoutes, { prefix: "/health" });
-  app.register(coursesRoutes, { prefix: "/api/courses" });
-  app.register(sectionsRoutes, { prefix: "/api/sections" });
-  app.register(schedulesRoutes, { prefix: "/api/schedules" });
-  app.register(usersRoutes, { prefix: "/api/users" });
-  app.register(eventsRoutes, { prefix: "/api/events" });
-  app.register(feedbackRoutes, { prefix: "/api/feedback" });
-  app.register(instructorsRoutes, { prefix: "/api/instructors" });
-  app.register(evaluationsRoutes, { prefix: "/api/evaluations" });
-  app.register(snatchRoutes, { prefix: "/snatch" });
-  app.register(mcpRoutes, { prefix: "/mcp", scope: "full" });
-  app.register(mcpRoutes, { prefix: "/princetoncourses/mcp", scope: "princetoncourses" });
-  app.register(mcpRoutes, { prefix: "/junction/mcp", scope: "junction" });
-  app.register(mcpRoutes, { prefix: "/snatch/mcp", scope: "snatch" });
-  app.register(mcpRoutes, { prefix: "/path/mcp", scope: "path" });
+  registerRoutes(app);
 
   return app;
 }

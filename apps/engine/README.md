@@ -43,6 +43,26 @@ bun run dev
 
 The server will be running at `http://localhost:3000`.
 
+### Authentication
+
+The engine is private. Every route except `GET /health/` needs
+`Authorization: Bearer <token>`, and answers 503 if no token is configured.
+
+| Level   | Token              | Routes                                                                                                       |
+| ------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Catalog | `ENGINE_API_TOKEN` | `/api/courses`, `/api/sections`, `/api/instructors`, `/api/evaluations`, `/health/detailed`                   |
+| Student | `MCP_ACCESS_TOKEN` | `/api/schedules`, `/api/users`, `/api/events`, `/api/feedback`, `/snatch`, all MCP routes, and catalog routes |
+
+Student routes also need `x-user-netid`, and only return or change data belonging to
+that student. The engine trusts the header, so give the student token only to services
+that verify a Princeton sign-in and take the netid from it. Never put either token in
+browser code.
+
+Clients: PI (`ENGINE_MCP_TOKEN`) and the Ask gateway (`JUNCTION_MCP_TOKEN`) hold the
+student token; TigerPath (`JUNCTION_ENGINE_TOKEN`) holds the catalog token.
+
+New routes go in one of the groups in `registerRoutes` (`src/app.ts`).
+
 ### Available Commands
 
 **Application**

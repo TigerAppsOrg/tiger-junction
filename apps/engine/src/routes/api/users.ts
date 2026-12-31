@@ -59,7 +59,6 @@ const usersRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { userId } = request.params as { userId: number };
       const { term } = request.query as { term?: number };
 
@@ -134,7 +133,6 @@ const usersRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
-      // TODO: Add authentication/authorization check
       const { userId } = request.params as { userId: number };
 
       try {

@@ -25,7 +25,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         );
     }
 
-    const body = await request.json();
+    // The gateway acts for whichever netid it is given, so never pass on one
+    // chosen by the browser.
+    const { netid: _netid, ...body } = await request.json();
     const upstream = await fetch(`${askGatewayUrl}/ask/stream`, {
         method: "POST",
         headers: {
